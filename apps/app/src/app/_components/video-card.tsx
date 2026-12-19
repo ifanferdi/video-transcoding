@@ -12,59 +12,44 @@ interface VideoCardProps {
   onDelete?: (video: Video) => void;
 }
 
-const THUMB_GRADIENTS = [
-  "linear-gradient(135deg, #1a1a2e 0%, #16213e 50%, #0f3460 100%)",
-  "linear-gradient(135deg, #2d132c 0%, #801336 50%, #c72c41 100%)",
-  "linear-gradient(135deg, #0f2027 0%, #203a43 50%, #2c5364 100%)",
-  "linear-gradient(135deg, #3a1c1c 0%, #6b2a2a 50%, #a03c3c 100%)",
-  "linear-gradient(135deg, #1b2735 0%, #090a0f 50%, #4a69bd 100%)",
-];
-
-const STATUS_META: Record<VideoStatus, { label: string; badge: string; percent: string }> = {
+const STATUS_META: Record<VideoStatus, { label: string; percent: string }> = {
   uploading: {
-    label: "Uploading",
-    badge: "bg-status-uploading/80",
+    label: "Mengunggah",
     percent: "bg-status-uploading",
   },
   queued: {
-    label: "Queued",
-    badge: "bg-status-queued/80",
+    label: "Dalam antrean",
     percent: "bg-status-queued",
   },
   processing: {
-    label: "Processing",
-    badge: "bg-status-processing/80",
+    label: "Diproses",
     percent: "bg-status-processing",
   },
   finishing: {
-    label: "Finishing",
-    badge: "bg-status-finishing/80",
+    label: "Penyelesaian",
     percent: "bg-status-finishing",
   },
-  ready: { label: "Ready", badge: "bg-status-ready/80", percent: "bg-status-ready" },
+  ready: { label: "Siap diputar", percent: "bg-status-ready" },
   failed: {
-    label: "Failed",
-    badge: "bg-status-failed/80",
+    label: "Gagal",
     percent: "bg-status-failed",
   },
 };
 
 const STAGE_LABEL: Record<ProgressStage, string> = {
-  processing: "Processing",
-  finishing: "Finishing",
-  failed: "Failed",
+  processing: "Sedang diproses",
+  finishing: "Menyelesaikan video",
+  failed: "Proses gagal",
 };
 
 export function VideoCard({ video, progress, onPlay, onDelete }: VideoCardProps) {
   const isReady = video.status === "ready";
-  const isQueued = video.status === "queued";
   const isFailed = video.status === "failed";
   const isProcessing = video.status === "processing" || video.status === "finishing";
   // Backend menolak delete selama job masih queued/processing.
   const canDelete = !isProcessing && video.status !== "queued" && Boolean(onDelete);
   const status = STATUS_META[video.status];
-  const percent = Math.min(progress?.percent ?? 0, 100);
-  const gradient = THUMB_GRADIENTS[video.id % THUMB_GRADIENTS.length];
+  const percent = Math.min(100, Math.max(0, progress?.percent ?? 0));
 
   const thumbnailUrl = video.playback?.thumbnailUrl;
 
@@ -73,49 +58,45 @@ export function VideoCard({ video, progress, onPlay, onDelete }: VideoCardProps)
       <button
         type="button"
         disabled={!isReady}
-        aria-label={isReady ? `Play ${video.title}` : video.title}
+        aria-label={isReady ? `Putar ${video.title}` : video.title}
         onClick={() => isReady && onPlay?.(video)}
-        className={`relative block aspect-video w-full text-left ${
+        className={`relative block overflow-hidden aspect-video w-full text-left ${
           isReady ? "cursor-pointer" : "cursor-default"
         }`}
       >
-        {isQueued ? (
-          <div className="absolute inset-0" style={{ background: gradient }} />
-        ) : (
-          <div className="absolute inset-0 flex items-center justify-center"></div>
-        )}
+        <div className="absolute inset-0 flex items-center justify-center bg-surface-hover">
+          <Film size={40} strokeWidth={1.5} className="text-muted/50" />
+        </div>
         {thumbnailUrl && (
           // eslint-disable-next-line @next/next/no-img-element -- signed storage URL, not optimizable
           <img
             src={thumbnailUrl}
             alt=""
-            className={`absolute inset-0 h-full w-full object-cover ${(isFailed || isProcessing) && "opacity-30"}`}
+            ref={(image) => {
+              if (image?.complete && image.naturalWidth > 0) image.style.opacity = "1";
+            }}
+            onLoad={(event) => {
+              event.currentTarget.style.opacity = "1";
+            }}
+            onError={(event) => {
+              event.currentTarget.style.opacity = "0";
+            }}
+            style={{ opacity: 0 }}
+            width={640}
+            height={360}
+            className={`absolute inset-0 h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.02] ${(isFailed || isProcessing) && "opacity-30"}`}
           />
         )}
 
-        {isQueued && (
-          <div className="absolute inset-0 flex items-center justify-center">
-            <Film size={40} strokeWidth={1.5} className="text-foreground/15" />
-          </div>
-        )}
-
-        {!isReady && (
-          <span
-            className={`absolute right-3 top-3 rounded-md px-2 py-0.5 text-xs font-semibold text-foreground backdrop-blur ${status.badge}`}
-          >
-            {status.label}
-          </span>
-        )}
-
         {isReady && (
-          <span className="absolute right-3 top-3 rounded-md bg-black/60 px-2 py-0.5 text-xs font-semibold text-foreground backdrop-blur">
+          <span className="absolute right-3 top-3 rounded-md bg-black/60 px-2 py-0.5 text-xs font-semibold text-white backdrop-blur">
             {video.maxQuality}
           </span>
         )}
 
         {isReady && (
-          <span className="absolute inset-0 flex items-center justify-center bg-black/0 transition-colors group-hover:bg-black/30">
-            <span className="flex h-14 w-14 scale-90 items-center justify-center rounded-full bg-gray-300 text-black opacity-0 shadow-lg transition-all duration-200 group-hover:scale-100 group-hover:opacity-100">
+          <span className="absolute inset-0 flex items-center justify-center bg-black/0 transition-colors group-hover:bg-black/20 group-focus-visible:bg-black/20">
+            <span className="flex h-12 w-12 items-center justify-center rounded-full bg-black/60 text-white shadow-lg transition-colors group-hover:bg-black/75 group-focus-visible:bg-black/75">
               <Play size={24} fill="currentColor" className="ml-0.5" />
             </span>
           </span>
@@ -127,17 +108,26 @@ export function VideoCard({ video, progress, onPlay, onDelete }: VideoCardProps)
           </div>
         )}
 
-        <span className="absolute bottom-2.5 right-2.5 rounded-md bg-black/70 px-1.5 py-0.5 text-xs font-medium text-foreground">
+        <span className="absolute bottom-2.5 right-2.5 rounded-md bg-black/70 px-1.5 py-0.5 text-xs font-medium text-white">
           {formatDuration(video.duration)}
         </span>
+      </button>
 
+      <div className="p-3">
+        <h3 className="line-clamp-2 text-sm font-medium leading-snug text-foreground">
+          {video.title}
+        </h3>
+        <p className="mt-1 text-xs font-medium text-muted">{status.label}</p>
         {isProcessing && (
-          <div className="absolute inset-x-0 bottom-0 bg-linear-to-t from-black/85 to-transparent p-3 pt-8">
-            <div className="flex items-center justify-between text-xs text-foreground/90">
-              <span>{progress ? STAGE_LABEL[progress.stage] : "Processing"}</span>
+          <div
+            className="mt-2"
+            aria-label={`${STAGE_LABEL[progress?.stage ?? "processing"]} ${Math.round(percent)}%`}
+          >
+            <div className="flex items-center justify-between gap-2 text-xs text-muted">
+              <span>{progress ? STAGE_LABEL[progress.stage] : "Sedang diproses"}</span>
               <span>{Math.round(percent)}%</span>
             </div>
-            <div className="mt-2 h-1 w-full overflow-hidden rounded-full bg-white/15">
+            <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-surface-hover">
               <div
                 className={`h-full rounded-full ${progress ? STATUS_META[progress.stage].percent : "bg-status-processing"} transition-[width] duration-150`}
                 style={{ width: `${percent}%` }}
@@ -145,12 +135,6 @@ export function VideoCard({ video, progress, onPlay, onDelete }: VideoCardProps)
             </div>
           </div>
         )}
-      </button>
-
-      <div className="p-3">
-        <h3 className="line-clamp-2 text-sm font-medium leading-snug text-foreground">
-          {video.title}
-        </h3>
         <div className="mt-1.5 flex items-center justify-between gap-1 text-xs text-muted">
           <span>{formatBytes(video.fileSize)}</span>
           <span className="ml-auto">{formatDate(video.createdAt)}</span>
@@ -158,7 +142,7 @@ export function VideoCard({ video, progress, onPlay, onDelete }: VideoCardProps)
             <Button
               variant="ghost"
               size="icon"
-              aria-label={`Delete ${video.title}`}
+              aria-label={`Hapus ${video.title}`}
               onClick={() => onDelete?.(video)}
               className="text-accent!"
             >
@@ -167,7 +151,9 @@ export function VideoCard({ video, progress, onPlay, onDelete }: VideoCardProps)
           )}
         </div>
         {isFailed && video.error && (
-          <p className="mt-1.5 line-clamp-2 text-xs text-status-failed-text">{video.error}</p>
+          <p className="mt-1.5 line-clamp-2 text-xs text-status-failed-text">
+            Detail kegagalan: {video.error}
+          </p>
         )}
       </div>
     </article>

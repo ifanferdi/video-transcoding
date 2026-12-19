@@ -6,7 +6,7 @@ import { listVideosAction, lockSession } from "@/features/videos/action";
 import { getApiErrorMessage } from "@/features/videos/api";
 import { useProgress } from "@/hooks/use-progress";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Lock, LockOpen, Upload, UserRound } from "lucide-react";
+import { Lock, LockOpen, Search, Upload } from "lucide-react";
 import { useState } from "react";
 import { AboutDialog } from "./about-dialog";
 import { DeleteVideoDialog } from "./delete-video-dialog";
@@ -43,9 +43,15 @@ export function VideoLibrary({ initialData, initialUnlocked }: VideoLibraryProps
   const [unlockOpen, setUnlockOpen] = useState(false);
   const [playing, setPlaying] = useState<Video | null>(null);
   const [deleting, setDeleting] = useState<Video | null>(null);
+  const [search, setSearch] = useState("");
+  const [statusFilter, setStatusFilter] = useState("all");
 
-  const classHeaderButton =
-    "transition-[background-color,border-color,transform,box-shadow] duration-200 ease-out bg-surface-hover";
+  const normalizedSearch = search.trim().toLocaleLowerCase();
+  const filteredVideos = videos.filter(
+    (video) =>
+      video.title.toLocaleLowerCase().includes(normalizedSearch) &&
+      (statusFilter === "all" || video.status === statusFilter),
+  );
 
   const refetchList = () => queryClient.invalidateQueries({ queryKey: ["videos"] });
 
@@ -58,59 +64,113 @@ export function VideoLibrary({ initialData, initialUnlocked }: VideoLibraryProps
 
   return (
     <>
-      <header className="flex items-center justify-between gap-4">
+      <header className="flex flex-wrap items-start justify-between gap-4 border-b border-border pb-5 sm:items-center">
         <div>
           <h1 className="text-xl font-bold tracking-tight text-foreground">Video Apps</h1>
-          <p className="mt-1 text-sm text-muted">Upload & stream video with adaptive quality</p>
         </div>
-        <div className="flex items-center gap-2">
-          <Button type="button" className={classHeaderButton} onClick={() => setAboutOpen(true)}>
-            <UserRound size={18} />
-            About
+        <div className="grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto sm:items-center">
+          <Button
+            type="button"
+            variant="ghost"
+            className="w-full whitespace-nowrap sm:w-auto"
+            onClick={() => setAboutOpen(true)}
+          >
+            Tentang
           </Button>
-          {unlocked && (
-            <Button type="button" onClick={() => setUploadOpen(true)} className="font-semibold">
-              <Upload size={18} strokeWidth={2.5} />
-              Upload
-            </Button>
-          )}
+          <Button
+            type="button"
+            onClick={() => (unlocked ? setUploadOpen(true) : setUnlockOpen(true))}
+            className="order-first col-span-2 w-full whitespace-nowrap font-semibold sm:order-none sm:w-auto"
+          >
+            <Upload size={18} strokeWidth={2.5} />
+            Unggah video
+          </Button>
           {unlocked ? (
             <Button
               type="button"
               variant="outline"
+              className="w-full whitespace-nowrap sm:w-auto"
               onClick={lock}
-              aria-label="Lock upload and delete"
+              aria-label="Kunci akses unggah dan hapus"
             >
               <Lock size={18} />
-              Lock
+              Kunci
             </Button>
           ) : (
-            <Button type="button" className={classHeaderButton} onClick={() => setUnlockOpen(true)}>
+            <Button
+              type="button"
+              variant="outline"
+              className="w-full whitespace-nowrap sm:w-auto"
+              onClick={() => setUnlockOpen(true)}
+            >
               <LockOpen size={18} />
-              Unlock
+              Buka akses
             </Button>
           )}
         </div>
       </header>
 
+      <section className="mt-8" aria-labelledby="library-title">
+        <div className="flex flex-wrap items-end justify-between gap-4">
+          <div>
+            <h2 id="library-title" className="text-2xl font-bold tracking-tight text-foreground">
+              Koleksi video
+            </h2>
+            <p className="mt-1 text-sm text-muted">
+              Cari dan putar video yang tersimpan di koleksi.
+            </p>
+          </div>
+          <div className="flex w-full flex-col gap-3 sm:w-auto sm:flex-row">
+            <label className="relative min-w-0 flex-1 sm:w-72">
+              <Search
+                size={17}
+                aria-hidden="true"
+                className="absolute left-3 top-1/2 -translate-y-1/2 text-muted"
+              />
+              <span className="sr-only">Cari video</span>
+              <input
+                value={search}
+                onChange={(event) => setSearch(event.target.value)}
+                placeholder="Cari video"
+                className="h-11 w-full rounded-lg border border-border bg-surface pl-9 pr-3 text-base text-foreground outline-none focus-visible:ring-2 focus-visible:ring-accent sm:text-sm"
+              />
+            </label>
+            <label>
+              <span className="sr-only">Filter status</span>
+              <select
+                value={statusFilter}
+                onChange={(event) => setStatusFilter(event.target.value)}
+                className="h-11 w-full rounded-lg border border-border bg-surface px-3 text-base text-foreground outline-none focus-visible:ring-2 focus-visible:ring-accent sm:w-44 sm:text-sm"
+              >
+                <option value="all">Semua status</option>
+                <option value="uploading">Mengunggah</option>
+                <option value="queued">Dalam antrean</option>
+                <option value="processing">Diproses</option>
+                <option value="finishing">Penyelesaian</option>
+                <option value="ready">Siap diputar</option>
+                <option value="failed">Gagal</option>
+              </select>
+            </label>
+          </div>
+        </div>
+      </section>
+
       {listQuery.isLoading && (
-        <div className="mt-24 text-center text-sm text-muted">Loading videos…</div>
+        <div className="mt-24 text-center text-sm text-muted">Memuat video…</div>
       )}
       {listQuery.isError && (
         <div className="mt-24 flex flex-col items-center gap-3 text-center">
-          <p className="text-sm text-status-failed-text">
-            Failed to load videos. Is the API running?
-          </p>
+          <p className="text-sm text-status-failed-text">Video tidak dapat dimuat.</p>
           <p className="text-xs text-muted">{getApiErrorMessage(listQuery.error)}</p>
           <Button type="button" variant="outline" onClick={() => listQuery.refetch()}>
-            Retry
+            Coba lagi
           </Button>
         </div>
       )}
 
       {!listQuery.isLoading && !listQuery.isError && (
-        <main className="mt-8 grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-4 lg:gap-5">
-          {videos.map((video) => (
+        <main className="mt-6 grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4">
+          {filteredVideos.map((video) => (
             <VideoCard
               key={video.id}
               video={video}
@@ -122,8 +182,30 @@ export function VideoLibrary({ initialData, initialUnlocked }: VideoLibraryProps
         </main>
       )}
 
-      {!listQuery.isLoading && !listQuery.isError && videos.length === 0 && (
-        <div className="mt-24 text-center text-muted">No videos yet. Upload your first video.</div>
+      {!listQuery.isLoading && !listQuery.isError && filteredVideos.length === 0 && (
+        <div className="mt-16 rounded-xl border border-dashed border-border px-6 py-12 text-center">
+          <p className="font-medium text-foreground">
+            {videos.length === 0 ? "Belum ada video" : "Video tidak ditemukan"}
+          </p>
+          <p className="mt-1 text-sm text-muted">
+            {videos.length === 0
+              ? "Unggah video pertama untuk memulai koleksi."
+              : "Coba ubah kata kunci atau filter status."}
+          </p>
+          {(search || statusFilter !== "all") && (
+            <Button
+              type="button"
+              variant="ghost"
+              className="mt-3"
+              onClick={() => {
+                setSearch("");
+                setStatusFilter("all");
+              }}
+            >
+              Hapus filter
+            </Button>
+          )}
+        </div>
       )}
 
       {unlockOpen && (

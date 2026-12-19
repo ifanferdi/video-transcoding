@@ -30,18 +30,36 @@ export function DeleteVideoDialog({ video, onClose, onDeleted }: DeleteVideoDial
   };
 
   return (
-    <Dialog open onClose={onClose} title="Delete video" className="max-w-md">
-      <p className="mt-4 text-sm text-muted">
-        <span className="text-foreground">{video.title}</span> and all of its transcoded files will
-        be deleted permanently.
-      </p>
-      {error && <p className="mt-3 text-sm text-status-failed-text">{error}</p>}
-      <div className="mt-6 flex justify-end gap-2">
+    <Dialog
+      open
+      onClose={onClose}
+      title="Hapus video?"
+      className="max-w-md"
+      dismissible={!deleting}
+    >
+      <div className="mt-4 rounded-lg border border-border bg-background p-4">
+        <p className="break-words text-sm font-medium text-foreground">{video.title}</p>
+        <p className="mt-2 text-sm leading-relaxed text-muted">
+          Video ini dan semua hasil pemrosesannya akan dihapus permanen. Tindakan ini tidak dapat
+          dibatalkan.
+        </p>
+      </div>
+      {error && (
+        <p role="alert" className="mt-3 text-sm text-status-failed-text">
+          {error}
+        </p>
+      )}
+      <div className="mt-6 flex flex-col-reverse gap-2 border-t border-border pt-4 sm:flex-row sm:justify-end">
         <Button type="button" variant="outline" onClick={onClose} disabled={deleting}>
-          Cancel
+          Batal
         </Button>
-        <Button type="button" onClick={confirm} disabled={deleting} className="font-semibold">
-          {deleting ? "Deleting…" : "Delete"}
+        <Button
+          type="button"
+          onClick={confirm}
+          disabled={deleting}
+          className="bg-status-failed-text text-white hover:bg-status-failed-text/90"
+        >
+          {deleting ? "Menghapus…" : "Hapus video"}
         </Button>
       </div>
     </Dialog>

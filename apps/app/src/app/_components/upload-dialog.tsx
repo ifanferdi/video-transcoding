@@ -16,7 +16,7 @@ interface UploadDialogProps {
   onUploaded: () => void;
 }
 
-type Step = "idle" | "selected" | "uploading";
+type Step = "idle" | "selected" | "uploading" | "finalizing";
 
 export function UploadDialog({ onClose, onUploaded }: UploadDialogProps) {
   const [step, setStep] = useState<Step>("idle");
@@ -24,6 +24,8 @@ export function UploadDialog({ onClose, onUploaded }: UploadDialogProps) {
   const [percent, setPercent] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [thumbnailTimestamp, setThumbnailTimestamp] = useState(0);
+  const busy = step === "uploading" || step === "finalizing";
+  const [dragging, setDragging] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
 
   const handleFile = (selected: File | null | undefined) => {
@@ -37,8 +39,8 @@ export function UploadDialog({ onClose, onUploaded }: UploadDialogProps) {
       const issue = result.error.issues[0];
       setError(
         issue.path[0] === "fileSize"
-          ? `File exceeds the ${formatBytes(UPLOAD_SINGLE_MAX_SIZE)} limit for single upload.`
-          : "Unsupported format. Use MP4, WebM, QuickTime, or Matroska.",
+          ? `Ukuran file melebihi batas ${formatBytes(UPLOAD_SINGLE_MAX_SIZE)}.`
+          : "Format tidak didukung. Gunakan MP4, WebM, QuickTime, atau Matroska.",
       );
       setStep("idle");
       setFile(null);
@@ -60,7 +62,7 @@ export function UploadDialog({ onClose, onUploaded }: UploadDialogProps) {
       thumbnailTimestamp,
     });
     if (!parsed.success) {
-      setError("Invalid thumbnail timestamp.");
+      setError("Waktu thumbnail tidak valid.");
       return;
     }
     setStep("uploading");
@@ -76,6 +78,8 @@ export function UploadDialog({ onClose, onUploaded }: UploadDialogProps) {
 
       await putToPresign(presign.upload.presignUrl, file, (percent) => setPercent(percent));
 
+      setPercent(100);
+      setStep("finalizing");
       await uploadCompleteAction(presign.id);
       onUploaded();
       onClose();
@@ -86,86 +90,137 @@ export function UploadDialog({ onClose, onUploaded }: UploadDialogProps) {
   };
 
   return (
-    <Dialog
-      open
-      onClose={onClose}
-      title="Upload video"
-      className="max-w-md"
-      dismissible={step !== "uploading"}
-    >
+    <Dialog open onClose={onClose} title="Unggah video" className="max-w-xl" dismissible={!busy}>
+      <p className="mt-2 text-sm leading-relaxed text-muted">
+        Pilih video, lalu tentukan gambar sampul sebelum mengunggah.
+      </p>
+      <input
+        ref={inputRef}
+        type="file"
+        accept={ACCEPTED_CONTENT_TYPES.join(",")}
+        aria-label="Pilih file video"
+        className="hidden"
+        onChange={(event) => {
+          handleFile(event.target.files?.[0]);
+          event.target.value = "";
+        }}
+      />
       {step === "idle" && (
-        <>
-          <button
-            type="button"
-            onClick={() => inputRef.current?.click()}
-            onDragOver={(e) => e.preventDefault()}
-            onDrop={(e) => {
-              e.preventDefault();
-              handleFile(e.dataTransfer.files?.[0]);
-            }}
-            className="mt-5 flex w-full flex-col items-center justify-center gap-3 rounded-xl border border-dashed border-border bg-surface-hover/50 px-6 py-12 text-center transition-colors hover:border-muted cursor-pointer"
-          >
-            <CloudUpload size={40} strokeWidth={1.5} className="text-muted" />
-            <div>
-              <p className="text-sm font-medium text-foreground">Drag & drop your video</p>
-              <p className="mt-1 text-xs text-muted">
-                or click to browse — MP4, WebM, QuickTime, Matroska · up to{" "}
-                {formatBytes(UPLOAD_SINGLE_MAX_SIZE)}
-              </p>
-            </div>
-          </button>
-          <input
-            ref={inputRef}
-            type="file"
-            accept={ACCEPTED_CONTENT_TYPES.join(",")}
-            className="hidden"
-            onChange={(e) => handleFile(e.target.files?.[0])}
-          />
-          {error && <p className="mt-3 text-sm text-status-failed-text">{error}</p>}
-        </>
+        <button
+          type="button"
+          onClick={() => inputRef.current?.click()}
+          onDragOver={(event) => {
+            event.preventDefault();
+            setDragging(true);
+          }}
+          onDragLeave={() => setDragging(false)}
+          onDrop={(event) => {
+            event.preventDefault();
+            setDragging(false);
+            handleFile(event.dataTransfer.files?.[0]);
+          }}
+          className={`mt-6 flex min-h-56 w-full cursor-pointer flex-col items-center justify-center gap-4 rounded-xl border border-dashed px-5 py-8 text-center transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${dragging ? "border-accent bg-accent/5" : "border-border bg-background hover:border-accent hover:bg-surface-hover"}`}
+        >
+          <span className="flex size-12 items-center justify-center rounded-xl border border-border bg-surface text-accent">
+            <CloudUpload size={24} strokeWidth={1.5} aria-hidden="true" />
+          </span>
+          <span>
+            <span className="block text-base font-semibold text-foreground">
+              Tarik video ke sini
+            </span>
+            <span className="mt-1 block text-sm text-muted">atau klik untuk memilih file</span>
+          </span>
+          <span className="text-xs leading-relaxed text-muted">
+            MP4, WebM, QuickTime, Matroska · Maks. {formatBytes(UPLOAD_SINGLE_MAX_SIZE)}
+          </span>
+        </button>
       )}
-
       {step === "selected" && file && (
-        <div className="mt-5">
-          <div className="flex items-center gap-3 rounded-xl border border-border bg-surface-hover/50 p-3">
-            <FileVideo size={28} strokeWidth={1.5} className="shrink-0 text-muted" />
+        <div className="mt-6">
+          <div className="flex items-center gap-3 rounded-lg border border-border bg-background p-3">
+            <FileVideo
+              size={24}
+              strokeWidth={1.5}
+              className="shrink-0 text-accent"
+              aria-hidden="true"
+            />
             <div className="min-w-0 flex-1">
-              <p className="truncate text-sm font-medium text-foreground">{file.name}</p>
-              <p className="text-xs text-muted">{formatBytes(file.size)}</p>
+              <p className="truncate text-sm font-medium text-foreground" title={file.name}>
+                {file.name}
+              </p>
+              <p className="mt-0.5 text-xs text-muted">{formatBytes(file.size)}</p>
             </div>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => inputRef.current?.click()}
+            >
+              Ganti
+            </Button>
           </div>
-
           <ThumbnailPicker
+            key={`${file.name}-${file.size}-${file.lastModified}`}
             file={file}
             value={thumbnailTimestamp}
             onChange={setThumbnailTimestamp}
           />
-
-          {error && <p className="mt-3 text-sm text-status-failed-text">{error}</p>}
-          <div className="mt-4 flex justify-end gap-2">
-            <Button type="button" variant="outline" onClick={onClose}>
-              Cancel
-            </Button>
-            <Button type="button" onClick={startUpload} className="font-semibold">
-              Upload
-            </Button>
-          </div>
         </div>
       )}
-
-      {step === "uploading" && (
-        <div className="mt-5">
-          <div className="flex items-center justify-between text-sm">
-            <span className="text-foreground">Uploading…</span>
-            <span className="font-medium text-foreground">{Math.round(percent)}%</span>
-          </div>
-          <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-white/10">
+      {error && (
+        <p
+          role="alert"
+          className="mt-4 rounded-lg border border-status-failed-text/20 bg-status-failed-text/5 p-3 text-sm text-status-failed-text"
+        >
+          {error}
+        </p>
+      )}
+      {!busy && (
+        <div className="mt-6 flex flex-col-reverse gap-2 border-t border-border pt-4 sm:flex-row sm:justify-end">
+          <Button type="button" variant="outline" onClick={onClose}>
+            Batal
+          </Button>
+          {step === "selected" && (
+            <Button type="button" onClick={startUpload}>
+              Unggah video
+            </Button>
+          )}
+        </div>
+      )}
+      {busy && (
+        <div className="mt-6 space-y-5" aria-live="polite" aria-busy="true">
+          <div className="rounded-xl border border-border bg-background p-4">
+            <div className="flex items-center justify-between gap-3 text-sm">
+              <span className="font-medium text-foreground">
+                {step === "finalizing" ? "File selesai diunggah" : "Mengunggah file…"}
+              </span>
+              <span className="tabular-nums text-foreground">{Math.round(percent)}%</span>
+            </div>
             <div
-              className="h-full rounded-full bg-accent transition-[width] duration-100"
-              style={{ width: `${percent}%` }}
-            />
+              role="progressbar"
+              aria-label="Progres unggah file"
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-valuenow={Math.round(percent)}
+              className="mt-3 h-2 overflow-hidden rounded-full bg-surface-hover"
+            >
+              <div
+                className="h-full rounded-full bg-accent transition-[width] duration-100 motion-reduce:transition-none"
+                style={{ width: `${percent}%` }}
+              />
+            </div>
+            <p className="mt-3 truncate text-xs text-muted">{file?.name}</p>
           </div>
-          <p className="mt-2 truncate text-xs text-muted">{file?.name}</p>
+          <div className="border-l-2 border-border pl-4">
+            <p className="text-sm font-medium text-foreground">
+              {step === "finalizing" ? "Menyiapkan pemrosesan…" : "Pemrosesan video"}
+            </p>
+            <p className="mt-1 text-sm leading-relaxed text-muted">
+              Setelah unggahan diterima, video diproses di server. Statusnya dapat dipantau di
+              daftar video.
+            </p>
+          </div>
+          <p className="text-xs text-muted">Biarkan jendela ini terbuka hingga unggahan selesai.</p>
         </div>
       )}
     </Dialog>

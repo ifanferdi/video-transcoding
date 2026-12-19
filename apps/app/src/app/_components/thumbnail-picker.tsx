@@ -39,15 +39,16 @@ export function ThumbnailPicker({ file, value, onChange }: ThumbnailPickerProps)
 
   if (!playable) {
     return (
-      <div className="mt-4">
+      <div className="mt-5">
         <label htmlFor="thumbnail-timestamp" className="text-sm font-medium text-foreground">
-          Thumbnail at (seconds)
+          Waktu thumbnail (detik)
         </label>
-        <p className="mt-1 text-xs text-muted">
-          Preview unavailable for this file — enter the timestamp manually.
+        <p id="thumbnail-fallback" className="mt-1 text-sm leading-relaxed text-muted">
+          Pratinjau tidak tersedia untuk file ini. Masukkan waktu thumbnail secara manual.
         </p>
         <Input
           id="thumbnail-timestamp"
+          aria-describedby="thumbnail-fallback"
           type="number"
           min={0}
           step={1}
@@ -60,13 +61,16 @@ export function ThumbnailPicker({ file, value, onChange }: ThumbnailPickerProps)
   }
 
   return (
-    <div className="mt-4">
-      <p className="text-sm font-medium text-foreground">Thumbnail</p>
-      <p className="mt-1 text-xs text-muted">Drag to pick the frame used as the video poster.</p>
+    <div className="mt-5">
+      <p className="text-sm font-medium text-foreground">Gambar sampul</p>
+      <p className="mt-1 text-sm leading-relaxed text-muted">
+        Geser penanda untuk memilih frame thumbnail video.
+      </p>
 
       <video
         ref={videoRef}
         src={url ?? undefined}
+        aria-label="Pratinjau gambar sampul video"
         muted
         playsInline
         preload="metadata"
@@ -76,7 +80,7 @@ export function ThumbnailPicker({ file, value, onChange }: ThumbnailPickerProps)
           else setPlayable(false);
         }}
         onError={() => setPlayable(false)}
-        className="mt-2 aspect-video w-full rounded-lg border border-border bg-black object-cover"
+        className="mt-2 aspect-video w-full rounded-lg border border-border bg-black object-contain"
       />
 
       <div className="mt-3">
@@ -87,7 +91,7 @@ export function ThumbnailPicker({ file, value, onChange }: ThumbnailPickerProps)
           step={1}
           disabled={duration <= 0}
           onValueChange={(v) => seek(v[0])}
-          aria-label="Thumbnail timestamp"
+          aria-label="Waktu thumbnail"
         />
         <div className="mt-2 flex items-center justify-between text-xs text-muted">
           <span className="font-medium text-foreground">{formatDuration(value)}</span>
