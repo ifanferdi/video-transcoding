@@ -15,7 +15,7 @@ export const BasePagination = <T extends EnumLike>(columns: T) => {
   const SortDirectionEnum = z.enum(['asc', 'desc']).optional();
 
   return z.object({
-    page: NumberSchema.default(1),
+    page: NumberSchema.int().positive().default(1),
     limit: z.union([z.literal(-1), NumberSchema.optional()]).default(10),
     orderBy: z.array(z.object({ field: SortFieldEnum, direction: SortDirectionEnum })).optional(),
     columns: z.array(z.nativeEnum(columns)).optional(),
