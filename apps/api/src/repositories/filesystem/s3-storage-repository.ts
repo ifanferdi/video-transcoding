@@ -84,6 +84,10 @@ export default class S3StorageRepository {
     }
   }
 
+  async deleteExact(key: string): Promise<void> {
+    await this.getClient().send(new DeleteObjectCommand({ Bucket: BUCKET_NAME, Key: key }));
+  }
+
   /**
    * Hapus semua object di bawah `prefix` (mis. seluruh segment HLS satu video).
    * Error dilempar (tidak ditelan) supaya pemanggil — worker queue — bisa retry.
@@ -109,12 +113,13 @@ export default class S3StorageRepository {
         .map((Key) => ({ Key }));
 
       if (objects.length) {
-        await client.send(
+        const result = await client.send(
           new DeleteObjectsCommand({
             Bucket: BUCKET_NAME,
             Delete: { Objects: objects, Quiet: true },
           }),
         );
+        if (result.Errors?.length) throw new Error('Storage failed to delete one or more objects.');
         deleted += objects.length;
       }
 
@@ -220,13 +225,9 @@ export default class S3StorageRepository {
   }
 
   async abortMultipartUpload(Key: string, UploadId: string) {
-    try {
-      await this.getClient().send(
-        new AbortMultipartUploadCommand({ Bucket: BUCKET_NAME, Key, UploadId }),
-      );
-    } catch (err) {
-      console.error('Error aborting multipart upload', err);
-    }
+    await this.getClient().send(
+      new AbortMultipartUploadCommand({ Bucket: BUCKET_NAME, Key, UploadId }),
+    );
   }
 
   async listParts(Key: string, UploadId: string) {

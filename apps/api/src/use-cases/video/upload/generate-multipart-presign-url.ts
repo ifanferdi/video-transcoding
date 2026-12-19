@@ -1,4 +1,6 @@
 import config from '@/config/storage.config';
+import { ErrorBadRequest } from '@/helpers/error.helper';
+import type { Video } from '@/infrastructure/database/prisma/generated/client';
 import { VideoStatus } from '@/infrastructure/database/prisma/generated/enums';
 import BaseUseCase from '@/use-cases/_base-use-case';
 import { CreateMultipartDto, validateVideoExtension } from '@/validations/video-validation';
@@ -14,25 +16,43 @@ export default class GenerateMultipartPresignUrl extends BaseUseCase {
   }
 
   async execute(body: CreateMultipartDto) {
-    const { filename: title, fileSize, contentType } = body;
+    const { filename: title, fileSize, contentType, thumbnailTimestamp } = body;
+    const chunkSize = config.video.multipartChunkSize;
+    const totalParts = Math.ceil(fileSize / chunkSize);
+    if (!Number.isSafeInteger(totalParts) || totalParts < 1 || totalParts > 10000) {
+      throw new ErrorBadRequest('Invalid multipart part count.');
+    }
     const ext = validateVideoExtension(title);
 
     const sourceKey = `videos/source/${new Date().getFullYear()}/${randomUUID()}.${ext}`;
+
+    // Durable index retains the source key even if storage succeeds but Redis
+    // becomes unavailable before the upload ID can be recorded. A cleanup
+    // worker can enumerate storage uploads for that exact key.
+    const expiresAt = Date.now() + 24 * 60 * 60 * 1000;
+    await this.redisRepository.hset('multipart:cleanup', sourceKey, { key: sourceKey, expiresAt });
 
     const uploadId = await this.repositories.tools.storageRepository.createMultipartUpload(
       sourceKey,
       contentType,
     );
 
-    // simpan uploadId → key mapping di Redis (TTL 24 jam)
+    let video: Video | undefined;
+    try {
+    await this.redisRepository.hset('multipart:cleanup', sourceKey, { key: sourceKey, uploadId, expiresAt });
+    video = await this.repositories.videoRepository.store({
+      title,
+      sourceKey,
+      status: VideoStatus.uploading,
+      thumbnailTimestamp,
+    });
+
+    await this.redisRepository.hset('multipart:cleanup', sourceKey, { id: video!.id, key: sourceKey, uploadId, expiresAt });
     await this.redisRepository.set(
       `multipart:${uploadId}`,
-      { uploadId, key: sourceKey },
+      { id: video!.id, uploadId, key: sourceKey, totalParts },
       60 * 60 * 24,
     );
-
-    const chunkSize = config.video.multipartChunkSize;
-    const totalParts = Math.ceil(fileSize / chunkSize);
 
     const presignPartUrls = await Promise.all(
       Array.from(
@@ -46,12 +66,6 @@ export default class GenerateMultipartPresignUrl extends BaseUseCase {
       ),
     );
 
-    const video = await this.repositories.videoRepository.store({
-      title,
-      sourceKey,
-      status: VideoStatus.uploading,
-    });
-
     return {
       ...video,
       upload: {
@@ -63,5 +77,18 @@ export default class GenerateMultipartPresignUrl extends BaseUseCase {
         presignPartUrls,
       },
     };
+    } catch (error) {
+      // Only remove the record after the remote upload has been aborted. If storage
+      // is unavailable, retain any recorded session for later cleanup.
+      try {
+        await this.repositories.tools.storageRepository.abortMultipartUpload(sourceKey, uploadId);
+        await this.redisRepository.delete(`multipart:${uploadId}`);
+        if (video) await this.repositories.videoRepository.destroy(video.id);
+        await this.redisRepository.hdel('multipart:cleanup', sourceKey);
+      } catch (cleanupError) {
+        console.error('Multipart initialization cleanup failed', { uploadId, sourceKey, cleanupError });
+      }
+      throw error;
+    }
   }
 }

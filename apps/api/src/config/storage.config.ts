@@ -1,6 +1,6 @@
 const MULTIPART_THRESHOLD = Number(process.env.UPLOAD_MULTIPART_THRESHOLD) || 100 * 1024 * 1024;
 const MULTIPART_CHUNK_SIZE = Number(process.env.UPLOAD_MULTIPART_CHUNK_SIZE) || 10 * 1024 * 1024;
-const SINGLE_MAX_SIZE = Number(process.env.UPLOAD_SINGLE_MAX_SIZE) || 1024 * 1024 * 1024;
+const MULTIPART_MAX_SIZE = Number(process.env.UPLOAD_MULTIPART_MAX_SIZE) || 1024 * 1024 * 1024;
 
 export default {
   expiredTime: Number(process.env.UPLOAD_PRESIGN_EXPIRES) || 60 * 60, // presign expiry (seconds)
@@ -10,7 +10,7 @@ export default {
     // >= threshold → multipart upload, < threshold → single PUT
     multipartThreshold: MULTIPART_THRESHOLD,
     multipartChunkSize: MULTIPART_CHUNK_SIZE,
-    multipartMaxSize: SINGLE_MAX_SIZE,
+    multipartMaxSize: MULTIPART_MAX_SIZE,
     defaultThumbnailTimestamp: Number(process.env.DEFAULT_THUMBNAIL_TIMESTAMP) || 0,
   },
   s3: {

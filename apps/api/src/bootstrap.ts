@@ -12,6 +12,7 @@ import BullMqRepository from '@/repositories/bullmq/bullmq-repository';
 import { Express } from 'express';
 import DeleteVideoJobListener from './use-cases/delete/delete-video-job-listener';
 import TranscodeJobListener from './use-cases/transcode/transcode-job-listener';
+import { TranscodeDispatcher } from './use-cases/transcode/transcode-dispatcher';
 import DeleteVideo from './use-cases/video/delete-video';
 import FindAllVideo from './use-cases/video/find-all-video';
 import FindByIdVideo from './use-cases/video/find-by-id-video';
@@ -33,6 +34,8 @@ export default async function bootstrap(app: Express) {
   const worker = new QueueWorker(useCases, bullMqRepository);
   worker.listenTranscodingQueue();
   worker.listenDeleteQueue();
+  const dispatcher = new TranscodeDispatcher(bullMqRepository);
+  dispatcher.start();
 
   express(app, controllers, useCases, bullMqRepository);
 
@@ -40,6 +43,7 @@ export default async function bootstrap(app: Express) {
   return async () => {
     await terminalDispatcher.stop();
     terminalRedis.close();
+    await dispatcher.stop();
     sseRegistry.closeAll();
     await progressHub.close();
     await bullMqRepository.close();

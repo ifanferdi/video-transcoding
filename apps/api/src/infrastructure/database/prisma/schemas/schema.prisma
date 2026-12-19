@@ -33,6 +33,7 @@ model Video {
   error              String?     @db.Text
   createdAt          DateTime    @default(now()) @db.Timestamptz
   updatedAt          DateTime    @updatedAt @db.Timestamptz
+  transcodeDispatch  TranscodeDispatch?
 
   @@index([status], map: "videos_status_index")
   @@index([createdAt], map: "videos_created_at_index")
@@ -49,4 +50,14 @@ model TerminalProgressOutbox {
 
   @@index([deliveredAt, id])
   @@map("terminal_progress_outbox")
+}
+
+model TranscodeDispatch {
+  id          Int      @id @default(autoincrement())
+  videoId     Int      @unique
+  revision    Int      @default(1)
+  deliveredAt DateTime? @db.Timestamptz
+  video       Video    @relation(fields: [videoId], references: [id], onDelete: Cascade)
+
+  @@map("transcode_dispatches")
 }

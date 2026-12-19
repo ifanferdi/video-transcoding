@@ -2,7 +2,7 @@ import config from '@/config/storage.config';
 import { ErrorBadRequest } from '@/helpers/error.helper';
 import { VideoStatus } from '@/infrastructure/database/prisma/generated/enums';
 import BaseUseCase from '@/use-cases/_base-use-case';
-import { PresignUploadDto } from '@/validations/video-validation';
+import { PresignUploadDto, validateVideoExtension } from '@/validations/video-validation';
 import { randomUUID } from 'crypto';
 import moment from 'moment';
 
@@ -20,7 +20,7 @@ export default class GeneratePresignUrl extends BaseUseCase {
         `File too large for single upload (${fileSize} bytes). Use multipart upload endpoint.`,
       );
 
-    const ext = title.split('.').pop();
+    const ext = validateVideoExtension(title.includes('.') ? title : '');
     const sourceKey = `videos/source/${new Date().getFullYear()}/${randomUUID()}.${ext}`;
 
     const expiredTime = config.expiredTime;
