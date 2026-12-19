@@ -5,6 +5,8 @@ import { Controllers } from '@/domain/adapters/controller.interface';
 import { UseCases } from '@/domain/use-cases/use-case.interface';
 import progressHub from '@/infrastructure/redis/progress-hub';
 import RedisConnection from '@/infrastructure/redis/redis-connection';
+import RedisRepository from '@/repositories/redis/redis-repository';
+import { TerminalProgressDispatcher } from '@/use-cases/transcode/terminal-progress-dispatcher';
 import sseRegistry from '@/infrastructure/sse/sse-registry';
 import BullMqRepository from '@/repositories/bullmq/bullmq-repository';
 import { Express } from 'express';
@@ -23,6 +25,9 @@ import PresignPartUrl from './use-cases/video/upload/presign-part-url';
 export default async function bootstrap(app: Express) {
   const useCases = await setupUseCases();
   const controllers = setupControllers(useCases);
+  const terminalRedis = await RedisConnection();
+  const terminalDispatcher = new TerminalProgressDispatcher(new RedisRepository(terminalRedis));
+  terminalDispatcher.start();
 
   const bullMqRepository = new BullMqRepository();
   const worker = new QueueWorker(useCases, bullMqRepository);
@@ -33,6 +38,8 @@ export default async function bootstrap(app: Express) {
 
   // Graceful shutdown: tutup koneksi SSE, subscriber Redis, worker/queue
   return async () => {
+    await terminalDispatcher.stop();
+    terminalRedis.close();
     sseRegistry.closeAll();
     await progressHub.close();
     await bullMqRepository.close();

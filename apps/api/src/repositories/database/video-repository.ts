@@ -13,6 +13,14 @@ export default class VideoRepository
   extends DatabaseBaseRepository
   implements Repository<FindAllVideoDto, FindByIdVideoDto, CreateVideoDto, UpdateVideoDto>
 {
+  async updateTerminal(data: UpdateVideoDto & { status: "ready" | "failed" }) {
+    return this.prisma.$transaction(async (tx) => {
+      const video = await tx.video.update({ where: { id: data.id }, data });
+      await tx.terminalProgressOutbox.create({ data: { videoId: data.id, status: data.status, videoUpdatedAt: video.updatedAt } });
+      return video;
+    });
+  }
+
   async findAll<T = Video>(params: Partial<FindAllVideoDto>) {
     const page = params?.page || 1;
     const limit = params?.limit || 10;

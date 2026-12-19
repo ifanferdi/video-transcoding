@@ -15,6 +15,7 @@ test('a Redis failure when publishing ready does not overwrite a completed video
     },
     tools: { redisRepository: { hset: async () => { throw new Error('redis unavailable'); }, publish: async () => {} } },
   };
+  repositories.videoRepository.updateTerminal = repositories.videoRepository.update;
   const worker = new TranscodeJobListener(null as any);
   (worker as any).processTranscodeJob = async () => ({ masterPlaylistKey: 'master.m3u8', thumbnailKey: 'thumb.jpg' });
   await expect(worker.execute({ id: 1 })).resolves.toBeUndefined();
@@ -27,6 +28,7 @@ test('progress publication failure does not fail transcoding or prevent ready', 
     videoRepository: { findOne: async () => ({ sourceKey: 'video/source.mp4' }), update: async (value: any) => updates.push(value) },
     tools: { redisRepository: { hset: async () => { throw new Error('redis unavailable'); }, publish: async () => {} } },
   };
+  repositories.videoRepository.updateTerminal = repositories.videoRepository.update;
   const worker = new TranscodeJobListener(null as any);
   (worker as any).processTranscodeJob = async (_: any, progress: any) => {
     progress('processing', 1);

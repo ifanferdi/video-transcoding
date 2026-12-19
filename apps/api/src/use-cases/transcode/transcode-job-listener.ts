@@ -68,7 +68,7 @@ export default class TranscodeJobListener extends BaseUseCase {
       );
 
       await pendingProgress;
-      await this.repositories.videoRepository.update({
+      await this.repositories.videoRepository.updateTerminal({
         id: id,
         status: VideoStatus.ready,
         hlsKey: result.masterPlaylistKey,
@@ -76,23 +76,15 @@ export default class TranscodeJobListener extends BaseUseCase {
         error: null,
       });
 
-      // Notification failures must not undo a successfully persisted result.
-      await this.publishProgress(id, TrancodingStatus.READY, 100, result.thumbnailKey).catch(
-        (error) => console.error("Failed to publish ready progress", error),
-      );
     } catch (error) {
       await pendingProgress.catch(() => {});
       const message = error instanceof Error ? error.message : String(error);
 
-      await this.repositories.videoRepository.update({
+      await this.repositories.videoRepository.updateTerminal({
         id: id,
         status: VideoStatus.failed,
         error: message,
       });
-
-      await this.publishProgress(id, TrancodingStatus.FAILED, 0).catch((publishError) =>
-        console.error("Failed to publish failed progress", publishError),
-      );
 
       // rethrow → BullMQ menandai job gagal (attempts/backoff menangani retry)
       throw error;

@@ -38,3 +38,15 @@ model Video {
   @@index([createdAt], map: "videos_created_at_index")
   @@map("videos")
 }
+
+model TerminalProgressOutbox {
+  id          Int      @id @default(autoincrement())
+  videoId     Int
+  status      String
+  videoUpdatedAt DateTime @db.Timestamptz
+  createdAt   DateTime @default(now()) @db.Timestamptz
+  deliveredAt DateTime? @db.Timestamptz
+
+  @@index([deliveredAt, id])
+  @@map("terminal_progress_outbox")
+}
