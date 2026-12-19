@@ -10,6 +10,7 @@ import {
   GetObjectCommandInput,
   HeadObjectCommand,
   ListObjectsV2Command,
+  ListMultipartUploadsCommand,
   ListPartsCommand,
   PutObjectCommand,
   PutObjectCommandInput,
@@ -134,7 +135,9 @@ export default class S3StorageRepository {
       await this.getClient().send(new HeadObjectCommand({ Bucket: BUCKET_NAME, Key: path }));
       return true;
     } catch (error) {
-      return false;
+      const response = error as { name?: string; $metadata?: { httpStatusCode?: number } };
+      if (response.$metadata?.httpStatusCode === 404 || response.name === 'NotFound' || response.name === 'NoSuchKey') return false;
+      throw error;
     }
   }
 
@@ -228,6 +231,21 @@ export default class S3StorageRepository {
     await this.getClient().send(
       new AbortMultipartUploadCommand({ Bucket: BUCKET_NAME, Key, UploadId }),
     );
+  }
+
+  async listMultipartUploadIds(key: string) {
+    const ids: string[] = [];
+    let keyMarker: string | undefined;
+    let uploadIdMarker: string | undefined;
+    do {
+      const page = await this.getClient().send(new ListMultipartUploadsCommand({ Bucket: BUCKET_NAME, Prefix: key, KeyMarker: keyMarker, UploadIdMarker: uploadIdMarker }));
+      for (const upload of page.Uploads ?? []) if (upload.Key === key && upload.UploadId) ids.push(upload.UploadId);
+      if (!page.IsTruncated) break;
+      if (!page.NextKeyMarker || !page.NextUploadIdMarker) throw new Error('Incomplete multipart listing cursor.');
+      keyMarker = page.NextKeyMarker;
+      uploadIdMarker = page.NextUploadIdMarker;
+    } while (true);
+    return ids;
   }
 
   async listParts(Key: string, UploadId: string) {

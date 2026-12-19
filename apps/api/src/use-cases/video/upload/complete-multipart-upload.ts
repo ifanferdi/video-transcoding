@@ -8,6 +8,15 @@ import { CompleteMultipartDto } from '@/validations/video-validation';
  */
 export default class CompleteMultipartUpload extends BaseUseCase {
   async execute(id: number, body: CompleteMultipartDto) {
+    const result = await this.repositories.videoRepository.withLockedVideo(id, async (video) => {
+      if (video.status !== 'uploading') throw new ErrorBadRequest('Video is not uploading.');
+      return this.executeLocked(id, body);
+    });
+    if (!result) throw new ErrorNotFound('Video not found.');
+    return result;
+  }
+
+  private async executeLocked(id: number, body: CompleteMultipartDto) {
     const { uploadId, parts } = body;
 
     const session = await this.getMultipartSession(uploadId);
@@ -44,6 +53,7 @@ export default class CompleteMultipartUpload extends BaseUseCase {
     if (!isExist) throw new ErrorBadRequest('Upload verification failed. Source object missing.');
 
     await this.repositories.tools.redisRepository.hdel('multipart:cleanup', session.key);
+    await this.repositories.videoRepository.removeMultipartCleanup(session.key);
 
     // Keep the session until its TTL so a lost response can be retried.
 

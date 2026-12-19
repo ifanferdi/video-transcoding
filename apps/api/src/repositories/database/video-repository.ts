@@ -61,19 +61,57 @@ export default class VideoRepository
     return (await this.prisma.video.deleteMany({ where: { id, status } })).count === 1;
   }
 
-  async destroyAfterCleanup(id: number, cleanup: (video: Video) => Promise<void>) {
+  async destroyAfterCleanup(id: number, cleanup: (video: Video) => Promise<void>, abortKey?: string) {
     return this.prisma.$transaction(async (tx) => {
       const rows = await tx.$queryRaw<{ id: number }[]>`SELECT id FROM videos WHERE id = ${id} FOR UPDATE`;
-      if (!rows.length) return false;
+      if (!rows.length) {
+        if (abortKey) await tx.multipartCleanup.updateMany({ where: { key: abortKey }, data: { aborted: true, expiresAt: new Date(Date.now() + 86400000) } });
+        return false;
+      }
       const video = await tx.video.findUniqueOrThrow({ where: { id } });
       await cleanup(video);
       await tx.video.delete({ where: { id } });
+      if (abortKey) await tx.multipartCleanup.update({ where: { key: abortKey }, data: { aborted: true, expiresAt: new Date(Date.now() + 86400000) } });
       return true;
+    }, { timeout: 120000 });
+  }
+
+  async withLockedVideo<T>(id: number, action: (video: Video) => Promise<T>): Promise<T | null> {
+    return this.prisma.$transaction(async (tx) => {
+      const rows = await tx.$queryRaw<{ id: number }[]>`SELECT id FROM videos WHERE id = ${id} FOR UPDATE`;
+      if (!rows.length) return null;
+      return action(await tx.video.findUniqueOrThrow({ where: { id } }));
     }, { timeout: 120000 });
   }
 
   findTranscodeDispatch(id: number) {
     return this.prisma.transcodeDispatch.findUnique({ where: { videoId: id } });
+  }
+
+  findBySourceKey(sourceKey: string) {
+    return this.prisma.video.findFirst({ where: { sourceKey } });
+  }
+
+  putMultipartCleanup(data: { key: string; videoId?: number; uploadId?: string; expiresAt: Date }) {
+    return this.prisma.multipartCleanup.upsert({ where: { key: data.key }, create: data, update: data });
+  }
+  listExpiredMultipartCleanup(now: Date, cursor?: string) { return this.prisma.multipartCleanup.findMany({ where: { expiresAt: { lte: now }, ...(cursor ? { key: { gt: cursor } } : {}) }, orderBy: { key: 'asc' }, take: 100 }); }
+  findMultipartByUpload(videoId: number, uploadId: string) { return this.prisma.multipartCleanup.findFirst({ where: { videoId, uploadId } }); }
+  findMultipartCleanup(key: string) { return this.prisma.multipartCleanup.findUnique({ where: { key } }); }
+  removeMultipartCleanup(key: string) { return this.prisma.multipartCleanup.deleteMany({ where: { key } }); }
+  removeExpiredMultipartCleanup(key: string, now: Date, aborted: boolean) { return this.prisma.multipartCleanup.deleteMany({ where: { key, aborted, expiresAt: { lte: now } } }); }
+
+  async scheduleSingleCleanupAndDelete(id: number) {
+    return this.prisma.$transaction(async (tx) => {
+      const rows = await tx.$queryRaw<{ id: number }[]>`SELECT id FROM videos WHERE id = ${id} FOR UPDATE`;
+      if (!rows.length) return 'missing' as const;
+      const video = await tx.video.findUniqueOrThrow({ where: { id } });
+      if (video.status !== 'uploading') return 'changed' as const;
+      if (await tx.multipartCleanup.findUnique({ where: { key: video.sourceKey } })) return 'multipart' as const;
+      await tx.pendingVideoCleanup.upsert({ where: { sourceKey: video.sourceKey }, create: { sourceKey: video.sourceKey }, update: {} });
+      await tx.video.delete({ where: { id } });
+      return 'scheduled' as const;
+    });
   }
   async findAll<T = Video>(params: Partial<FindAllVideoDto>) {
     const page = params?.page || 1;

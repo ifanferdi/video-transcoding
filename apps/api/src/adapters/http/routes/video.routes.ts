@@ -14,6 +14,7 @@ export default function VideoRoutes(controller: VideoController) {
   router.post('/multipart', controller.createMultipart);
   router.post('/:id/multipart/parts/presign', controller.presignParts);
   router.post('/:id/multipart/complete', controller.completeMultipart);
+  router.post('/:id/multipart/abort', controller.abortMultipart);
 
   // transcoding trigger
   router.post('/:id/complete', controller.completeUpload);

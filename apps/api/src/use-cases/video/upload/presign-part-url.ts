@@ -24,6 +24,8 @@ export default class PresignPartUrl extends BaseUseCase {
     if (!session) throw new ErrorBadRequest('Invalid or expired uploadId.');
     if (session.id !== id || session.key !== video.sourceKey)
       throw new ErrorBadRequest('uploadId does not belong to this video.');
+    const active = await this.repositories.videoRepository.findMultipartCleanup(session.key);
+    if (!active || active.aborted) throw new ErrorBadRequest('Upload has already completed or been aborted.');
     if (partNumbers.some((n) => n > session.totalParts))
       throw new ErrorBadRequest('Part number exceeds upload part count.');
 

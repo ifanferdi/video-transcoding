@@ -2,6 +2,7 @@ import BaseController from '@/adapters/http/controller/_base-controller';
 import { BaseFindById } from '@/validations/base-validation';
 import {
   CompleteMultipartSchema,
+  AbortMultipartSchema,
   CreateMultipartSchema,
   FindAllVideoSchema,
   FindByIdVideoSchema,
@@ -68,11 +69,17 @@ export default class VideoController extends BaseController {
     res.status(202).json(result);
   });
 
+  abortMultipart = asyncHandler(async (req: e.Request, res: e.Response) => {
+    const { id } = BaseFindById.parse({ id: req.params.id });
+    const { uploadId } = AbortMultipartSchema.parse(req.body);
+    res.json(await this.useCases.videoUseCase.abortMultipartUpload.execute(id, uploadId));
+  });
+
   deleteVideo = asyncHandler(async (req: e.Request, res: e.Response) => {
     const { id } = BaseFindById.parse({ id: req.params.id });
     const result = await this.useCases.videoUseCase.deleteVideo.execute(id);
 
-    res.status(200).json(result);
+    res.status('pendingCleanup' in result && result.pendingCleanup ? 202 : 200).json(result);
   });
 
   realtimeProgress = asyncHandler(async (_req: e.Request, res: e.Response) => {

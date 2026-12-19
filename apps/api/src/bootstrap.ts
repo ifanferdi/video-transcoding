@@ -11,6 +11,7 @@ import sseRegistry from '@/infrastructure/sse/sse-registry';
 import BullMqRepository from '@/repositories/bullmq/bullmq-repository';
 import { Express } from 'express';
 import DeleteVideoJobListener from './use-cases/delete/delete-video-job-listener';
+import { DeferredVideoCleanup } from './use-cases/delete/deferred-video-cleanup';
 import TranscodeJobListener from './use-cases/transcode/transcode-job-listener';
 import { TranscodeDispatcher } from './use-cases/transcode/transcode-dispatcher';
 import DeleteVideo from './use-cases/video/delete-video';
@@ -19,6 +20,7 @@ import FindByIdVideo from './use-cases/video/find-by-id-video';
 import RealtimeProgressVideo from './use-cases/video/realtime-progress-video';
 import CompleteMultipartUpload from './use-cases/video/upload/complete-multipart-upload';
 import CompleteUpload from './use-cases/video/upload/complete-upload';
+import AbortMultipartUpload from './use-cases/video/upload/abort-multipart-upload';
 import GenerateMultipartPresignUrl from './use-cases/video/upload/generate-multipart-presign-url';
 import GeneratePresignUrl from './use-cases/video/upload/generate-presign-url';
 import PresignPartUrl from './use-cases/video/upload/presign-part-url';
@@ -36,6 +38,10 @@ export default async function bootstrap(app: Express) {
   worker.listenDeleteQueue();
   const dispatcher = new TranscodeDispatcher(bullMqRepository);
   dispatcher.start();
+  const cleanupTimer = setInterval(() => void useCases.videoUseCase.abortMultipartUpload.cleanupExpired(), 60 * 60 * 1000);
+  const deferredCleanup = new DeferredVideoCleanup();
+  const deferredTimer = setInterval(() => void deferredCleanup.run().catch((error) => console.error('Deferred cleanup failed', error)), 60 * 60 * 1000);
+  void deferredCleanup.run().catch((error) => console.error('Deferred cleanup failed', error));
 
   express(app, controllers, useCases, bullMqRepository);
 
@@ -44,6 +50,8 @@ export default async function bootstrap(app: Express) {
     await terminalDispatcher.stop();
     terminalRedis.close();
     await dispatcher.stop();
+    clearInterval(cleanupTimer);
+    clearInterval(deferredTimer);
     sseRegistry.closeAll();
     await progressHub.close();
     await bullMqRepository.close();
@@ -62,6 +70,7 @@ async function setupUseCases(): Promise<UseCases> {
       presignPartUrl: new PresignPartUrl(redisClient),
       completeMultipartUpload: new CompleteMultipartUpload(redisClient),
       completeUpload: new CompleteUpload(redisClient),
+      abortMultipartUpload: new AbortMultipartUpload(redisClient),
       realtimeProgressVideo: new RealtimeProgressVideo(redisClient),
       deleteVideo: new DeleteVideo(redisClient),
     },
