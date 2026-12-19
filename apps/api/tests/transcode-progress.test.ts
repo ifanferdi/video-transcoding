@@ -15,8 +15,8 @@ test('a Redis failure when publishing ready does not overwrite a completed video
     },
     tools: { redisRepository: { hset: async () => { throw new Error('redis unavailable'); }, publish: async () => {} } },
   };
-  repositories.videoRepository.claimDispatch = async () => { updates.push({ status: 'processing' }); return true; };
-  repositories.videoRepository.recordProgress = async (_id: number, _dispatch: number, _revision: number, status: string, _percent: number, data: any) => { if (data) updates.push(data); return true; };
+  repositories.videoRepository.claimDispatch = async () => { updates.push({ status: 'processing' }); return 1; };
+  repositories.videoRepository.recordProgress = async (_id: number, _dispatch: number, _revision: number, _attempt: number, status: string, _percent: number, data: any) => { if (data) updates.push(data); return true; };
   const worker = new TranscodeJobListener(null as any);
   (worker as any).processTranscodeJob = async () => ({ masterPlaylistKey: 'master.m3u8', thumbnailKey: 'thumb.jpg' });
   await expect(worker.execute({ id: 1, dispatchId: 2, revision: 1 })).resolves.toBeUndefined();
@@ -29,8 +29,8 @@ test('progress publication failure does not fail transcoding or prevent ready', 
     videoRepository: { findOne: async () => ({ sourceKey: 'video/source.mp4' }), update: async (value: any) => updates.push(value) },
     tools: { redisRepository: { hset: async () => { throw new Error('redis unavailable'); }, publish: async () => {} } },
   };
-  repositories.videoRepository.claimDispatch = async () => { updates.push({ status: 'processing' }); return true; };
-  repositories.videoRepository.recordProgress = async (_id: number, _dispatch: number, _revision: number, status: string, _percent: number, data: any) => { if (data) updates.push(data); return true; };
+  repositories.videoRepository.claimDispatch = async () => { updates.push({ status: 'processing' }); return 1; };
+  repositories.videoRepository.recordProgress = async (_id: number, _dispatch: number, _revision: number, _attempt: number, status: string, _percent: number, data: any) => { if (data) updates.push(data); return true; };
   const worker = new TranscodeJobListener(null as any);
   (worker as any).processTranscodeJob = async (_: any, progress: any) => {
     progress('processing', 1);
@@ -46,8 +46,8 @@ test('a terminal database failure does not mark completed transcoding as failed'
   repositories = { videoRepository: {
     findOne: async () => ({ sourceKey: 'video/source.mp4' }),
     update: async (value: any) => updates.push(value),
-    claimDispatch: async () => { updates.push({ status: 'processing' }); return true; },
-    recordProgress: async (_id: number, _dispatch: number, _revision: number, _status: string, _percent: number, data: any) => { updates.push(data); throw new Error('db offline'); },
+    claimDispatch: async () => { updates.push({ status: 'processing' }); return 1; },
+    recordProgress: async (_id: number, _dispatch: number, _revision: number, _attempt: number, _status: string, _percent: number, data: any) => { updates.push(data); throw new Error('db offline'); },
   }, tools: { redisRepository: { hset: async () => {}, publish: async () => {} } } };
   const worker = new TranscodeJobListener(null as any);
   (worker as any).processTranscodeJob = async () => ({ masterPlaylistKey: 'master', thumbnailKey: 'thumb' });

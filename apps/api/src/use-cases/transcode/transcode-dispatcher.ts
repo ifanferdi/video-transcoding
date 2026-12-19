@@ -9,14 +9,15 @@ export class TranscodeDispatcher {
 
   async flush() {
     // Reconcile queued videos even after acknowledgement: Redis can lose acknowledged jobs.
-    const pending = await this.db.transcodeDispatch.findMany({ where: { OR: [{ deliveredAt: null }, { video: { status: 'queued' } }] }, take: 100 });
+    const pending = await this.db.transcodeDispatch.findMany({ where: { OR: [{ deliveredAt: null }, { video: { status: 'queued' } }, { video: { status: 'processing' }, leaseUntil: { lt: new Date() } }] }, take: 100 });
     for (const item of pending) {
       try {
         await this.db.$transaction(async (tx) => {
           const rows = await tx.$queryRaw<{ status: string }[]>`SELECT status FROM videos WHERE id = ${item.videoId} FOR UPDATE`;
-          if (rows[0]?.status !== 'queued') return;
+          if (!['queued', 'processing'].includes(rows[0]?.status ?? '')) return;
           const current = await tx.transcodeDispatch.findUnique({ where: { id: item.id } });
           if (!current || current.revision !== item.revision) return;
+          if (rows[0]?.status === 'processing' && (!current.leaseUntil || current.leaseUntil > new Date())) return;
           const job = await this.queue.publishJob('transcode.jobs', { id: item.videoId, dispatchId: item.id, revision: item.revision }, 0, false, false, `transcode-${item.id}-${item.revision}`);
           const state = await job.getState();
           if (state === 'failed') await job.retry();

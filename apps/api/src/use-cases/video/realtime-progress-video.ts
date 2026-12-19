@@ -42,7 +42,7 @@ export default class RealtimeProgressVideo extends BaseUseCase {
       const compare = (a: ProgressEvent, b: ProgressEvent) => {
         if (a.dispatchId !== undefined && a.revision !== undefined && a.sequence !== undefined &&
             b.dispatchId !== undefined && b.revision !== undefined && b.sequence !== undefined) {
-          return a.dispatchId - b.dispatchId || a.revision - b.revision || a.sequence - b.sequence;
+          return a.dispatchId - b.dispatchId || a.revision - b.revision || (a.attempt ?? 0) - (b.attempt ?? 0) || a.sequence - b.sequence;
         }
         return new Date(a.updatedAt).getTime() - new Date(b.updatedAt).getTime();
       };

@@ -45,6 +45,7 @@ model TerminalProgressOutbox {
   videoId     Int
   dispatchId  Int
   revision    Int
+  attempt     Int @default(0)
   percent     Int
   status      String
   videoUpdatedAt DateTime @db.Timestamptz
@@ -59,6 +60,8 @@ model TranscodeDispatch {
   id          Int      @id @default(autoincrement())
   videoId     Int      @unique
   revision    Int      @default(1)
+  attempt     Int      @default(0)
+  leaseUntil DateTime? @db.Timestamptz
   deliveredAt DateTime? @db.Timestamptz
   video       Video    @relation(fields: [videoId], references: [id], onDelete: Cascade)
 

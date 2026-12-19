@@ -14,6 +14,7 @@ export interface ProgressEvent {
   isThumbnailReady?: boolean;
   dispatchId?: number;
   revision?: number;
+  attempt?: number;
   sequence?: number;
 }
 

@@ -29,16 +29,19 @@ const PROGRESS_TTL_SECONDS = config.redis.ttlSeconds;
 
 export default class TranscodeJobListener extends BaseUseCase {
   async execute({ id, dispatchId, revision }: TranscodeJobMessage) {
+    const attempt = await this.repositories.videoRepository.claimDispatch(id, dispatchId, revision);
+    if (attempt === null) throw new Error('Transcode dispatch is not claimable; retry later');
+    const heartbeat = setInterval(() => { void this.repositories.videoRepository.renewDispatch(dispatchId, revision, attempt).catch(console.error); }, 3000);
     let pendingProgress = Promise.resolve();
     let transcodeCompleted = false;
     try {
       const video = await this.repositories.videoRepository.findOne({ id });
       if (!video) throw 'Video not found.';
 
-      if (!await this.repositories.videoRepository.claimDispatch(id, dispatchId, revision)) return;
+
 
       const sourceKey = video.sourceKey;
-      const outputPrefix = `${sourceKeyToOutputPrefix(sourceKey)}/generation-${dispatchId}-${revision}`;
+      const outputPrefix = `${sourceKeyToOutputPrefix(sourceKey)}/generation-${dispatchId}-${revision}-${attempt}`;
       const thumbnailTimestamp = video.thumbnailTimestamp ?? DEFAULT_THUMBNAIL_TIMESTAMP;
       let lastProgress:
         { status: TrancodingStatus; percent: number; thumbnailKey?: string } | undefined;
@@ -47,7 +50,7 @@ export default class TranscodeJobListener extends BaseUseCase {
           id,
           sourceKey,
           outputPrefix,
-          jobScope: `${dispatchId}-${revision}`,
+          jobScope: `${dispatchId}-${revision}-${attempt}`,
           thumbnailTimestamp,
           duration: video.duration ?? undefined,
           maxQuality: video.maxQuality ?? undefined,
@@ -62,7 +65,7 @@ export default class TranscodeJobListener extends BaseUseCase {
             return;
           lastProgress = { status, percent, thumbnailKey };
           pendingProgress = pendingProgress.then(() =>
-            this.repositories.videoRepository.recordProgress(id, dispatchId, revision, status, percent, thumbnailKey ? { id, thumbnailKey } : undefined).then(() => {}).catch((error) =>
+            this.repositories.videoRepository.recordProgress(id, dispatchId, revision, attempt, status, percent, thumbnailKey ? { id, thumbnailKey } : undefined).then(() => {}).catch((error) =>
               console.error("Failed to publish progress", error),
             ),
           );
@@ -71,7 +74,7 @@ export default class TranscodeJobListener extends BaseUseCase {
 
       await pendingProgress;
       transcodeCompleted = true;
-      await this.repositories.videoRepository.recordProgress(id, dispatchId, revision, "ready", 100, {
+      await this.repositories.videoRepository.recordProgress(id, dispatchId, revision, attempt, "ready", 100, {
         id: id,
         status: VideoStatus.ready,
         hlsKey: result.masterPlaylistKey,
@@ -84,7 +87,7 @@ export default class TranscodeJobListener extends BaseUseCase {
       if (transcodeCompleted) throw error;
       const message = error instanceof Error ? error.message : String(error);
 
-      await this.repositories.videoRepository.recordProgress(id, dispatchId, revision, "failed", 0, {
+      await this.repositories.videoRepository.recordProgress(id, dispatchId, revision, attempt, "failed", 0, {
         id: id,
         status: VideoStatus.failed,
         error: message,
@@ -92,6 +95,8 @@ export default class TranscodeJobListener extends BaseUseCase {
 
       // rethrow → BullMQ menandai job gagal (attempts/backoff menangani retry)
       throw error;
+    } finally {
+      clearInterval(heartbeat);
     }
   }
 

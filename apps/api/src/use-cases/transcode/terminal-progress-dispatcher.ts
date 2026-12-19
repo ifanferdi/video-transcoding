@@ -16,11 +16,11 @@ export class TerminalProgressDispatcher {
           this.db.video.findUnique({ where: { id: item.videoId } }),
           this.db.transcodeDispatch.findUnique({ where: { id: item.dispatchId } }),
         ]);
-        if (video && dispatch?.videoId === item.videoId && dispatch.revision === item.revision) {
-          const payload = JSON.stringify({ id: item.videoId, dispatchId: item.dispatchId, revision: item.revision, sequence: item.id, status: item.status, percent: item.percent,
+        if (video && dispatch?.videoId === item.videoId && dispatch.revision === item.revision && dispatch.attempt === item.attempt) {
+          const payload = JSON.stringify({ id: item.videoId, dispatchId: item.dispatchId, revision: item.revision, attempt: item.attempt, sequence: item.id, status: item.status, percent: item.percent,
             updatedAt: item.createdAt, ...(video.thumbnailKey ? { isThumbnailReady: true } : {}) });
           await this.redis.publishProgressFenced(config.redis.progressActiveKey, config.redis.progressChannelPrefix,
-            item.videoId, item.dispatchId, item.revision, item.id, payload, config.redis.ttlSeconds);
+            item.videoId, item.dispatchId, item.revision, item.attempt, item.id, payload, config.redis.ttlSeconds);
         }
         await this.db.terminalProgressOutbox.updateMany({ where: { id: item.id, deliveredAt: null }, data: { deliveredAt: new Date() } });
       } catch (error) { console.error('Unable to deliver terminal progress; will retry', error); }
@@ -38,12 +38,12 @@ export class TerminalProgressDispatcher {
         this.db.transcodeDispatch.findUnique({ where: { id: item.dispatchId } }),
       ]);
       if (video && video.status === item.status && video.updatedAt.getTime() === item.videoUpdatedAt.getTime() &&
-          dispatch?.videoId === item.videoId && dispatch.revision === item.revision) {
+          dispatch?.videoId === item.videoId && dispatch.revision === item.revision && dispatch.attempt === item.attempt) {
         const payload = JSON.stringify({ id: item.videoId, dispatchId: item.dispatchId, revision: item.revision,
           sequence: item.id, status: item.status, percent: item.percent, updatedAt: item.createdAt,
           ...(video.thumbnailKey ? { isThumbnailReady: true } : {}) });
         await this.redis.publishProgressFenced(config.redis.progressActiveKey, config.redis.progressChannelPrefix,
-          item.videoId, item.dispatchId, item.revision, item.id, payload, config.redis.ttlSeconds);
+          item.videoId, item.dispatchId, item.revision, item.attempt, item.id, payload, config.redis.ttlSeconds);
       }
       this.reconcileCursor = item.id;
     }
