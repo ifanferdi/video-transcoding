@@ -6,3 +6,4 @@ CREATE TABLE "multipart_cleanup" (
   "expiresAt" TIMESTAMPTZ NOT NULL
 );
 CREATE INDEX "multipart_cleanup_expiresAt_idx" ON "multipart_cleanup"("expiresAt");
+CREATE INDEX "multipart_cleanup_videoId_uploadId_idx" ON "multipart_cleanup"("videoId", "uploadId");

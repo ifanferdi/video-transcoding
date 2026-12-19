@@ -4,14 +4,18 @@ import BaseUseCase from '@/use-cases/_base-use-case';
 export default class AbortMultipartUpload extends BaseUseCase {
   async cleanupExpired(now = Date.now()) {
     const redis = this.repositories.tools.redisRepository;
-    const entries = await this.repositories.videoRepository.listMultipartCleanup();
-    for (const entry of entries) {
+    let cursor: string | undefined;
+    for (;;) {
+      const entries = await this.repositories.videoRepository.listExpiredMultipartCleanup(new Date(now), cursor);
+      if (!entries.length) break;
+      for (const entry of entries) {
       try {
-        if (entry.expiresAt.getTime() > now) continue;
         if (entry.aborted) {
-          if (entry.uploadId) await redis.delete(`multipart:${entry.uploadId}`);
-          await redis.hdel('multipart:cleanup', entry.key);
-          await this.repositories.videoRepository.removeMultipartCleanup(entry.key);
+          const removed = await this.repositories.videoRepository.removeExpiredMultipartCleanup(entry.key, new Date(now), true);
+          if (removed.count) {
+            if (entry.uploadId) await redis.delete(`multipart:${entry.uploadId}`);
+            await redis.hdel('multipart:cleanup', entry.key);
+          }
           continue;
         }
         const storage = this.repositories.tools.storageRepository;
@@ -34,19 +38,23 @@ export default class AbortMultipartUpload extends BaseUseCase {
         } catch (error) {
           if (!(error instanceof Error) || error.message !== 'COMPLETED_UPLOAD') throw error;
         }
-        if (entry.uploadId) await redis.delete(`multipart:${entry.uploadId}`);
-        await redis.hdel('multipart:cleanup', entry.key);
-        await this.repositories.videoRepository.removeMultipartCleanup(entry.key);
+        const removed = await this.repositories.videoRepository.removeExpiredMultipartCleanup(entry.key, new Date(now), false);
+        if (removed.count) {
+          if (entry.uploadId) await redis.delete(`multipart:${entry.uploadId}`);
+          await redis.hdel('multipart:cleanup', entry.key);
+        }
       } catch (error) {
         console.error('Multipart cleanup failed; retained for retry', error);
       }
+      }
+      cursor = entries[entries.length - 1].key;
+      if (entries.length < 100) break;
     }
   }
 
   async execute(id: number, uploadId: string) {
     const redis = this.repositories.tools.redisRepository;
-    const entries = await this.repositories.videoRepository.listMultipartCleanup();
-    const entry = entries.find((value) => value.videoId === id && value.uploadId === uploadId);
+    const entry = await this.repositories.videoRepository.findMultipartByUpload(id, uploadId);
     if (!entry) {
       const aborted = await redis.get<{ id: number }>(`multipart:aborted:${uploadId}`);
       if (aborted?.id === id) return { id, aborted: true, alreadyAborted: true };
@@ -60,8 +68,7 @@ export default class AbortMultipartUpload extends BaseUseCase {
       if (await storage.isExist(entry.key)) throw new ErrorConflict('The upload is already complete.');
       try { await storage.abortMultipartUpload(entry.key, uploadId); }
       catch (error) { if ((error as { name?: string }).name !== 'NoSuchUpload') throw error; }
-    });
-    await this.repositories.videoRepository.markMultipartAborted(entry.key, new Date(Date.now() + 24 * 60 * 60 * 1000));
+    }, entry.key);
     await redis.set(`multipart:aborted:${uploadId}`, { id }, 24 * 60 * 60);
     await redis.delete(`multipart:${uploadId}`);
     await redis.hdel('multipart:cleanup', entry.key);

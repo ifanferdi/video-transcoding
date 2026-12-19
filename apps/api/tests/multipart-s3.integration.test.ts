@@ -38,6 +38,7 @@ test.skipIf(!process.env.DATABASE_URL?.includes('/durable_test') || !process.env
       expect(await storage.isExist(singleKey)).toBe(false);
       // Another late PUT is also cleaned by the next pass.
       await storage.upload(Buffer.from('later upload'), singleKey);
+      await prisma.pendingVideoCleanup.update({ where: { sourceKey: singleKey }, data: { nextCheckAt: new Date(0) } });
       await new DeferredVideoCleanup(storage).run();
       expect(await storage.isExist(singleKey)).toBe(false);
     } finally { await prisma.pendingVideoCleanup.deleteMany({ where: { sourceKey: singleKey } }); }

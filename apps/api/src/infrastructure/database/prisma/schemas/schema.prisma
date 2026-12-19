@@ -58,12 +58,16 @@ model MultipartCleanup {
   expiresAt DateTime @db.Timestamptz
 
   @@index([expiresAt])
+  @@index([videoId, uploadId])
   @@map("multipart_cleanup")
 }
 
 model PendingVideoCleanup {
   sourceKey String @id @db.VarChar(500)
   createdAt DateTime @default(now()) @db.Timestamptz
+  nextCheckAt DateTime @default(now()) @db.Timestamptz
+  checks Int @default(0)
 
+  @@index([nextCheckAt])
   @@map("pending_video_cleanup")
 }
