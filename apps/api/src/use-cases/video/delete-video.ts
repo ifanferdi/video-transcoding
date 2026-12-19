@@ -6,6 +6,15 @@ import { deleteVideoObjects } from '@/use-cases/delete/delete-video-job-listener
 export default class DeleteVideo extends BaseUseCase {
   async execute(id: number) {
     const repo = this.repositories.videoRepository;
+    const current = await repo.findOne({ id });
+    if (!current) throw new ErrorNotFound('Video not found.');
+    if (current.status === VideoStatus.uploading) {
+      const outcome = await repo.scheduleSingleCleanupAndDelete(id);
+      if (outcome === 'scheduled') return { id, message: 'Video cleanup scheduled.', pendingCleanup: true };
+      if (outcome === 'missing') throw new ErrorNotFound('Video not found.');
+      if (outcome === 'multipart') throw new ErrorConflict('Abort the multipart upload before deleting this video.');
+      throw new ErrorConflict('Video changed while deletion was being requested. Try again.');
+    }
     const deleted = await repo.destroyAfterCleanup(id, async (video) => {
       if (video.status === VideoStatus.uploading)
         throw new ErrorConflict('Abort the upload before deleting this video.');

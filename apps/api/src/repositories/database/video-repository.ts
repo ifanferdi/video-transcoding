@@ -71,6 +71,20 @@ export default class VideoRepository
   listMultipartCleanup() { return this.prisma.multipartCleanup.findMany(); }
   findMultipartCleanup(key: string) { return this.prisma.multipartCleanup.findUnique({ where: { key } }); }
   removeMultipartCleanup(key: string) { return this.prisma.multipartCleanup.deleteMany({ where: { key } }); }
+  markMultipartAborted(key: string, expiresAt: Date) { return this.prisma.multipartCleanup.update({ where: { key }, data: { aborted: true, expiresAt } }); }
+
+  async scheduleSingleCleanupAndDelete(id: number) {
+    return this.prisma.$transaction(async (tx) => {
+      const rows = await tx.$queryRaw<{ id: number }[]>`SELECT id FROM videos WHERE id = ${id} FOR UPDATE`;
+      if (!rows.length) return 'missing' as const;
+      const video = await tx.video.findUniqueOrThrow({ where: { id } });
+      if (video.status !== 'uploading') return 'changed' as const;
+      if (await tx.multipartCleanup.findUnique({ where: { key: video.sourceKey } })) return 'multipart' as const;
+      await tx.pendingVideoCleanup.upsert({ where: { sourceKey: video.sourceKey }, create: { sourceKey: video.sourceKey }, update: {} });
+      await tx.video.delete({ where: { id } });
+      return 'scheduled' as const;
+    });
+  }
   async findAll<T = Video>(params: Partial<FindAllVideoDto>) {
     const page = params?.page || 1;
     const limit = params?.limit || 10;

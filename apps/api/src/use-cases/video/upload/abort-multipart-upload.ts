@@ -8,6 +8,12 @@ export default class AbortMultipartUpload extends BaseUseCase {
     for (const entry of entries) {
       try {
         if (entry.expiresAt.getTime() > now) continue;
+        if (entry.aborted) {
+          if (entry.uploadId) await redis.delete(`multipart:${entry.uploadId}`);
+          await redis.hdel('multipart:cleanup', entry.key);
+          await this.repositories.videoRepository.removeMultipartCleanup(entry.key);
+          continue;
+        }
         const storage = this.repositories.tools.storageRepository;
         const video = await this.repositories.videoRepository.findBySourceKey(entry.key);
         const cleanup = async () => {
@@ -46,6 +52,7 @@ export default class AbortMultipartUpload extends BaseUseCase {
       if (aborted?.id === id) return { id, aborted: true, alreadyAborted: true };
       throw new ErrorBadRequest('Invalid upload session.');
     }
+    if (entry.aborted) return { id, aborted: true, alreadyAborted: true };
     const deleted = await this.repositories.videoRepository.destroyAfterCleanup(id, async (video) => {
       if (video.status !== 'uploading' || video.sourceKey !== entry.key)
         throw new ErrorConflict('The upload can no longer be aborted.');
@@ -54,10 +61,10 @@ export default class AbortMultipartUpload extends BaseUseCase {
       try { await storage.abortMultipartUpload(entry.key, uploadId); }
       catch (error) { if ((error as { name?: string }).name !== 'NoSuchUpload') throw error; }
     });
+    await this.repositories.videoRepository.markMultipartAborted(entry.key, new Date(Date.now() + 24 * 60 * 60 * 1000));
     await redis.set(`multipart:aborted:${uploadId}`, { id }, 24 * 60 * 60);
     await redis.delete(`multipart:${uploadId}`);
     await redis.hdel('multipart:cleanup', entry.key);
-    await this.repositories.videoRepository.removeMultipartCleanup(entry.key);
     return { id, aborted: true, alreadyAborted: !deleted };
   }
 }

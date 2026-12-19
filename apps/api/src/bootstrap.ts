@@ -9,6 +9,7 @@ import sseRegistry from '@/infrastructure/sse/sse-registry';
 import BullMqRepository from '@/repositories/bullmq/bullmq-repository';
 import { Express } from 'express';
 import DeleteVideoJobListener from './use-cases/delete/delete-video-job-listener';
+import { DeferredVideoCleanup } from './use-cases/delete/deferred-video-cleanup';
 import TranscodeJobListener from './use-cases/transcode/transcode-job-listener';
 import { TranscodeDispatcher } from './use-cases/transcode/transcode-dispatcher';
 import DeleteVideo from './use-cases/video/delete-video';
@@ -33,6 +34,9 @@ export default async function bootstrap(app: Express) {
   const dispatcher = new TranscodeDispatcher(bullMqRepository);
   dispatcher.start();
   const cleanupTimer = setInterval(() => void useCases.videoUseCase.abortMultipartUpload.cleanupExpired(), 60 * 60 * 1000);
+  const deferredCleanup = new DeferredVideoCleanup();
+  const deferredTimer = setInterval(() => void deferredCleanup.run().catch((error) => console.error('Deferred cleanup failed', error)), 60 * 60 * 1000);
+  void deferredCleanup.run().catch((error) => console.error('Deferred cleanup failed', error));
 
   express(app, controllers, useCases, bullMqRepository);
 
@@ -40,6 +44,7 @@ export default async function bootstrap(app: Express) {
   return async () => {
     await dispatcher.stop();
     clearInterval(cleanupTimer);
+    clearInterval(deferredTimer);
     sseRegistry.closeAll();
     await progressHub.close();
     await bullMqRepository.close();

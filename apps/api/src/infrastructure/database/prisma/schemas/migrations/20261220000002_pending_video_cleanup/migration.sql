@@ -1,0 +1,4 @@
+CREATE TABLE "pending_video_cleanup" (
+  "sourceKey" VARCHAR(500) PRIMARY KEY,
+  "createdAt" TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
