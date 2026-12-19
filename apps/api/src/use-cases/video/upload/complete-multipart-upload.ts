@@ -27,15 +27,23 @@ export default class CompleteMultipartUpload extends BaseUseCase {
 
     // A retry after a lost completion response may find the finished object already present.
     if (!(await this.repositories.tools.storageRepository.isExist(session.key))) {
-      await this.repositories.tools.storageRepository.completeMultipartUpload(
-        session.key,
-        uploadId,
-        parts,
-      );
+      try {
+        await this.repositories.tools.storageRepository.completeMultipartUpload(
+          session.key,
+          uploadId,
+          parts,
+        );
+      } catch (error) {
+        // A concurrent completion may have consumed the upload after our HEAD.
+        if ((error as { name?: string }).name !== 'NoSuchUpload' ||
+            !(await this.repositories.tools.storageRepository.isExist(session.key))) throw error;
+      }
     }
 
     const isExist = await this.repositories.tools.storageRepository.isExist(session.key);
     if (!isExist) throw new ErrorBadRequest('Upload verification failed. Source object missing.');
+
+    await this.repositories.tools.redisRepository.hdel('multipart:cleanup', session.key);
 
     // Keep the session until its TTL so a lost response can be retried.
 

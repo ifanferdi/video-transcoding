@@ -220,13 +220,9 @@ export default class S3StorageRepository {
   }
 
   async abortMultipartUpload(Key: string, UploadId: string) {
-    try {
-      await this.getClient().send(
-        new AbortMultipartUploadCommand({ Bucket: BUCKET_NAME, Key, UploadId }),
-      );
-    } catch (err) {
-      console.error('Error aborting multipart upload', err);
-    }
+    await this.getClient().send(
+      new AbortMultipartUploadCommand({ Bucket: BUCKET_NAME, Key, UploadId }),
+    );
   }
 
   async listParts(Key: string, UploadId: string) {

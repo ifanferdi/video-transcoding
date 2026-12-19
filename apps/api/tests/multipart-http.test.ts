@@ -17,12 +17,12 @@ test('multipart session binds parts to the video and permits completion retries'
       findOne: async ({ id }: any) => id === 11 ? video : { ...video, id, sourceKey: 'different' },
     },
     tools: {
-      redisRepository: { set: async (_: string, value: any) => { session = value; }, get: async () => session },
+      redisRepository: { set: async (_: string, value: any) => { session = value; }, hset: async () => {}, hdel: async () => {}, get: async () => session },
       storageRepository: {
         createMultipartUpload: async () => 'upload-1',
         presignPartUrl: async (_: string, __: string, n: number) => `https://storage.test/${n}`,
         isExist: async () => completed,
-        completeMultipartUpload: async () => { completed = true; completions++; },
+        completeMultipartUpload: async () => { completed = true; completions++; throw Object.assign(new Error('already completed'), { name: 'NoSuchUpload' }); },
       },
     },
   };
@@ -56,7 +56,7 @@ test('failed initialization aborts the multipart upload and removes its record',
   const repositories = {
     videoRepository: { store: async (data: any) => ({ ...data, id: 11 }), destroy: async () => { calls.push('destroy'); } },
     tools: {
-      redisRepository: { set: async () => {}, delete: async () => { calls.push('delete-session'); } },
+      redisRepository: { set: async () => {}, hset: async () => {}, hdel: async () => {}, delete: async () => { calls.push('delete-session'); } },
       storageRepository: {
         createMultipartUpload: async () => 'upload-1',
         presignPartUrl: async () => { throw new Error('presign failed'); },
@@ -73,5 +73,36 @@ test('failed initialization aborts the multipart upload and removes its record',
     const response = await fetch(`http://127.0.0.1:${address.port}/multipart`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ filename: 'test.mp4', fileType: 'video', contentType: 'video/mp4', fileSize: 1024 }) });
     expect(response.status).toBe(500);
     expect(calls).toEqual(['abort', 'delete-session', 'destroy']);
+  } finally { server.close(); }
+});
+
+test('failed abort keeps cleanup metadata and video after init failure', async () => {
+  const entries = new Map<string, any>();
+  let destroyed = false;
+  const repositories = {
+    videoRepository: { store: async (data: any) => ({ ...data, id: 11 }), destroy: async () => { destroyed = true; } },
+    tools: {
+      redisRepository: {
+        set: async () => {}, delete: async () => {},
+        hset: async (_: string, key: string, value: any) => { entries.set(key, value); },
+        hdel: async (_: string, key: string) => { entries.delete(key); },
+      },
+      storageRepository: {
+        createMultipartUpload: async () => 'upload-1',
+        presignPartUrl: async () => { throw new Error('presign failed'); },
+        abortMultipartUpload: async () => { throw new Error('storage unavailable'); },
+      },
+    },
+  };
+  const generate = Object.assign(Object.create(Generate.prototype), { repositories });
+  const controller = new VideoController({ videoUseCase: { GenerateMultipartPresignUrl: generate } } as any);
+  const app = express(); app.use(express.json()); app.post('/multipart', controller.createMultipart); app.use(errorHandler);
+  const server = app.listen(0); await new Promise<void>((resolve) => server.once('listening', resolve));
+  try {
+    const address = server.address(); if (!address || typeof address === 'string') throw new Error('No port');
+    const response = await fetch(`http://127.0.0.1:${address.port}/multipart`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ filename: 'test.mp4', fileType: 'video', contentType: 'video/mp4', fileSize: 1024 }) });
+    expect(response.status).toBe(500);
+    expect(destroyed).toBe(false);
+    expect([...entries.values()][0]).toMatchObject({ id: 11, uploadId: 'upload-1' });
   } finally { server.close(); }
 });
