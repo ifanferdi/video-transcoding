@@ -38,6 +38,8 @@ export default class TranscodeJobListener extends BaseUseCase {
       const sourceKey = video.sourceKey;
       const outputPrefix = sourceKeyToOutputPrefix(sourceKey);
       const thumbnailTimestamp = video.thumbnailTimestamp ?? DEFAULT_THUMBNAIL_TIMESTAMP;
+      let lastProgress:
+        { status: TrancodingStatus; percent: number; thumbnailKey?: string } | undefined;
       const result = await this.processTranscodeJob(
         {
           id,
@@ -49,6 +51,13 @@ export default class TranscodeJobListener extends BaseUseCase {
         },
         (status, percent, thumbnailKey) => {
           if (!Number.isInteger(percent)) return;
+          if (
+            lastProgress?.status === status &&
+            lastProgress.percent === percent &&
+            (!thumbnailKey || lastProgress.thumbnailKey === thumbnailKey)
+          )
+            return;
+          lastProgress = { status, percent, thumbnailKey };
           this.publishProgress(id, status, percent, thumbnailKey);
         },
       );
