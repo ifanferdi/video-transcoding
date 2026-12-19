@@ -33,8 +33,18 @@ model Video {
   error              String?     @db.Text
   createdAt          DateTime    @default(now()) @db.Timestamptz
   updatedAt          DateTime    @updatedAt @db.Timestamptz
+  transcodeDispatch  TranscodeDispatch?
 
   @@index([status], map: "videos_status_index")
   @@index([createdAt], map: "videos_created_at_index")
   @@map("videos")
+}
+
+model TranscodeDispatch {
+  id          Int      @id @default(autoincrement())
+  videoId     Int      @unique
+  deliveredAt DateTime? @db.Timestamptz
+  video       Video    @relation(fields: [videoId], references: [id], onDelete: Cascade)
+
+  @@map("transcode_dispatches")
 }
