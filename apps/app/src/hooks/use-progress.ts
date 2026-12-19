@@ -8,31 +8,30 @@ type Tracked = { id: number; status: VideoStatus };
 
 const ACTIVE_STATUSES: VideoStatus[] = ["queued", "processing", "finishing"];
 
-const REFETCH_DEBOUNCE_MS = 500;
-
 export function useProgress(videos: Tracked[]) {
   const queryClient = useQueryClient();
   const [progress, setProgress] = useState<Record<number, Progress>>({});
-  // const refetchTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const hasActiveJob = videos.some((video) => ACTIVE_STATUSES.includes(video.status));
-
-  // useEffect(
-  //   () => () => {
-  //     if (refetchTimer.current) clearTimeout(refetchTimer.current);
-  //   },
-  //   [],
-  // );
 
   useEffect(() => {
     if (!hasActiveJob) return;
 
     const source = new EventSource("/api/videos/progress");
+    const refresh = () => { void queryClient.invalidateQueries({ queryKey: ["videos"] }); };
+    source.onopen = refresh;
+    // A final event can be missed, or finishing may precede persistence of ready.
+    const timer = setInterval(refresh, 5000);
     source.onmessage = (event) => {
       let payload: ProgressEvent;
       try {
         payload = JSON.parse(event.data) as ProgressEvent;
       } catch {
         return; // event rusak — lanjut ke event berikutnya
+      }
+      if ((payload.status as string) === "ready") {
+        setProgress((prev) => { const next = { ...prev }; delete next[payload.id]; return next; });
+        refresh();
+        return;
       }
       if (payload.isThumbnailReady) queryClient.invalidateQueries({ queryKey: ["videos"] });
 
@@ -62,19 +61,13 @@ export function useProgress(videos: Tracked[]) {
               ),
             },
         );
-        // if (refetchTimer.current) clearTimeout(refetchTimer.current);
         if (payload.percent >= 100) {
-          // refetchTimer.current = setTimeout(() => {
-          queryClient.invalidateQueries({ queryKey: ["videos"] });
-          console.log("eaeae");
-
-          // }, REFETCH_DEBOUNCE_MS);
-          return () => source.close();
+          refresh();
         }
       }
     };
 
-    return () => source.close();
+    return () => { clearInterval(timer); source.close(); };
   }, [hasActiveJob, queryClient]);
 
   return progress;

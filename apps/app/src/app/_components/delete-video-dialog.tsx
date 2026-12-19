@@ -3,7 +3,8 @@
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import type { Video } from "@/domain/video.types";
-import { deleteVideo, getApiErrorMessage } from "@/features/videos/api";
+import { getApiErrorMessage } from "@/features/videos/api";
+import { deleteVideoAction } from "@/features/videos/action";
 import { useState } from "react";
 
 interface DeleteVideoDialogProps {
@@ -20,7 +21,7 @@ export function DeleteVideoDialog({ video, onClose, onDeleted }: DeleteVideoDial
     setDeleting(true);
     setError(null);
     try {
-      await deleteVideo(video.id);
+      await deleteVideoAction(video.id);
       onDeleted();
       onClose();
     } catch (err) {

@@ -2,12 +2,12 @@
 
 import { Button } from "@/components/ui/button";
 import type { ListResponse, Video } from "@/domain/video.types";
-import { listVideosAction, lockSession } from "@/features/videos/action";
+import { getSessionStatus, listVideosAction, lockSession } from "@/features/videos/action";
 import { getApiErrorMessage } from "@/features/videos/api";
 import { useProgress } from "@/hooks/use-progress";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Lock, LockOpen, Search, Upload } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { AboutDialog } from "./about-dialog";
 import { DeleteVideoDialog } from "./delete-video-dialog";
 import { UnlockDialog } from "./unlock-dialog";
@@ -45,6 +45,48 @@ export function VideoLibrary({ initialData, initialUnlocked }: VideoLibraryProps
   const [deleting, setDeleting] = useState<Video | null>(null);
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState("all");
+  const [lockError, setLockError] = useState<string | null>(null);
+  const [locking, setLocking] = useState(false);
+
+  useEffect(() => {
+    if (!unlocked) return;
+    let active = true;
+    let requestNumber = 0;
+    let expiryTimer: ReturnType<typeof setTimeout> | undefined;
+    const expire = () => {
+      setUnlocked(false);
+      setDeleting(null);
+    };
+    const refreshSession = async () => {
+      const request = ++requestNumber;
+      try {
+        const started = performance.now();
+        const status = await getSessionStatus();
+        if (!active || request !== requestNumber) return;
+        const remaining = status.remainingMs - (performance.now() - started);
+        if (!status.unlocked || remaining <= 0) {
+          expire();
+          return;
+        }
+        clearTimeout(expiryTimer);
+        expiryTimer = setTimeout(expire, Math.min(remaining, 2147483647));
+      } catch {
+        if (active && request === requestNumber) expire();
+      }
+    };
+    void refreshSession();
+    const interval = setInterval(refreshSession, 10000);
+    const onVisible = () => { if (document.visibilityState === "visible") void refreshSession(); };
+    document.addEventListener("visibilitychange", onVisible);
+    window.addEventListener("focus", refreshSession);
+    return () => {
+      active = false;
+      clearTimeout(expiryTimer);
+      clearInterval(interval);
+      document.removeEventListener("visibilitychange", onVisible);
+      window.removeEventListener("focus", refreshSession);
+    };
+  }, [unlocked]);
 
   const normalizedSearch = search.trim().toLocaleLowerCase();
   const filteredVideos = videos.filter(
@@ -56,10 +98,20 @@ export function VideoLibrary({ initialData, initialUnlocked }: VideoLibraryProps
   const refetchList = () => queryClient.invalidateQueries({ queryKey: ["videos"] });
 
   const lock = async () => {
-    await lockSession();
-    setUnlocked(false);
-    setUploadOpen(false);
-    setDeleting(null);
+    setLocking(true);
+    setLockError(null);
+    try {
+      const result = await lockSession();
+      setUnlocked(false);
+      setDeleting(null);
+      if (!result.revoked) setLockError("Akses di browser ini dikunci, tetapi pencabutan sesi di server gagal. Sesi yang disalin mungkin masih berlaku hingga kedaluwarsa.");
+    } catch {
+      setUnlocked(false);
+      setDeleting(null);
+      setLockError("Penguncian gagal dikonfirmasi. Sesi di browser dan server mungkin masih berlaku; coba lagi setelah membuka akses.");
+    } finally {
+      setLocking(false);
+    }
   };
 
   return (
@@ -91,6 +143,7 @@ export function VideoLibrary({ initialData, initialUnlocked }: VideoLibraryProps
               variant="outline"
               className="w-full whitespace-nowrap sm:w-auto"
               onClick={lock}
+              disabled={locking}
               aria-label="Kunci akses unggah dan hapus"
             >
               <Lock size={18} />
@@ -109,6 +162,7 @@ export function VideoLibrary({ initialData, initialUnlocked }: VideoLibraryProps
           )}
         </div>
       </header>
+      {lockError && <p role="alert" className="mt-3 text-sm text-status-failed-text">{lockError}</p>}
 
       <section className="mt-8" aria-labelledby="library-title">
         <div className="flex flex-wrap items-end justify-between gap-4">
@@ -212,9 +266,9 @@ export function VideoLibrary({ initialData, initialUnlocked }: VideoLibraryProps
         <UnlockDialog onClose={() => setUnlockOpen(false)} onUnlocked={() => setUnlocked(true)} />
       )}
 
-      {uploadOpen && <UploadDialog onClose={() => setUploadOpen(false)} onUploaded={refetchList} />}
+      {uploadOpen && <UploadDialog onClose={() => setUploadOpen(false)} onUploaded={refetchList} unlocked={unlocked} onUnlocked={() => setUnlocked(true)} onSessionExpired={() => setUnlocked(false)} />}
 
-      {deleting && (
+      {unlocked && deleting && (
         <DeleteVideoDialog
           video={deleting}
           onClose={() => setDeleting(null)}

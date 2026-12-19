@@ -34,3 +34,8 @@ You can check out [the Next.js GitHub repository](https://github.com/vercel/next
 The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
 
 Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+# Operator sessions
+
+Write access requires `UPLOAD_SECRET` and a shared Redis service with an Upstash-compatible REST API. Set `OPERATOR_SESSION_REDIS_REST_URL` and `OPERATOR_SESSION_REDIS_REST_TOKEN` on every app instance, pointing to the same database. The REST endpoint must use HTTPS in production. `UPLOAD_KEY_TTL` sets the session lifetime in seconds (default 3600).
+
+There is one operator session for this deployment: unlocking in any browser revokes the previous session. Lock revokes the current token across instances. Session checks fail closed if Redis is unavailable; existing browser controls recheck periodically and on focus. A write already authorized before a lock can still finish. The app must use a dedicated Redis database or isolate its key from other deployments; Redis persistence and availability determine session continuity. Backend endpoints must also enforce their own write protection.

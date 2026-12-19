@@ -3,8 +3,9 @@
 import { ThumbnailPicker } from "@/app/_components/thumbnail-picker";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
 import { UPLOAD_SINGLE_MAX_SIZE } from "@/config/config";
-import { presignUploadAction, uploadCompleteAction } from "@/features/videos/action";
+import { getSessionStatus, presignUploadAction, unlockSession, uploadCompleteAction } from "@/features/videos/action";
 import { getApiErrorMessage, putToPresign } from "@/features/videos/api";
 import { ACCEPTED_CONTENT_TYPES, uploadSchema } from "@/features/videos/schema";
 import { formatBytes } from "@/lib/helper";
@@ -14,19 +15,65 @@ import { useRef, useState } from "react";
 interface UploadDialogProps {
   onClose: () => void;
   onUploaded: () => void;
+  unlocked: boolean;
+  onUnlocked: () => void;
+  onSessionExpired: () => void;
 }
 
-type Step = "idle" | "selected" | "uploading" | "finalizing";
+type Step = "idle" | "selected" | "uploading" | "finalizing" | "completion-failed";
 
-export function UploadDialog({ onClose, onUploaded }: UploadDialogProps) {
+export function UploadDialog({ onClose, onUploaded, unlocked, onUnlocked, onSessionExpired }: UploadDialogProps) {
   const [step, setStep] = useState<Step>("idle");
   const [file, setFile] = useState<File | null>(null);
   const [percent, setPercent] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [thumbnailTimestamp, setThumbnailTimestamp] = useState(0);
+  const [uploadedId, setUploadedId] = useState<number | null>(null);
+  const [key, setKey] = useState("");
+  const [unlocking, setUnlocking] = useState(false);
   const busy = step === "uploading" || step === "finalizing";
   const [dragging, setDragging] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
+
+  const refreshSessionAfterFailure = async () => {
+    try {
+      if (!(await getSessionStatus()).unlocked) onSessionExpired();
+    } catch {
+      onSessionExpired();
+    }
+  };
+
+  const completeUpload = async (id: number) => {
+    setStep("finalizing");
+    setError(null);
+    try {
+      await uploadCompleteAction(id);
+      onUploaded();
+      onClose();
+    } catch (err) {
+      setError(getApiErrorMessage(err));
+      await refreshSessionAfterFailure();
+      setStep("completion-failed");
+    }
+  };
+
+  const unlock = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    setUnlocking(true);
+    setError(null);
+    try {
+      if (!(await unlockSession(key)).ok) {
+        setError("Kunci akses tidak sesuai. Coba lagi.");
+        return;
+      }
+      setKey("");
+      onUnlocked();
+    } catch {
+      setError("Akses belum dapat dibuka. Silakan coba lagi.");
+    } finally {
+      setUnlocking(false);
+    }
+  };
 
   const handleFile = (selected: File | null | undefined) => {
     if (!selected) return;
@@ -79,12 +126,11 @@ export function UploadDialog({ onClose, onUploaded }: UploadDialogProps) {
       await putToPresign(presign.upload.presignUrl, file, (percent) => setPercent(percent));
 
       setPercent(100);
-      setStep("finalizing");
-      await uploadCompleteAction(presign.id);
-      onUploaded();
-      onClose();
+      setUploadedId(presign.id);
+      await completeUpload(presign.id);
     } catch (err) {
       setError(getApiErrorMessage(err));
+      await refreshSessionAfterFailure();
       setStep("selected");
     }
   };
@@ -175,14 +221,29 @@ export function UploadDialog({ onClose, onUploaded }: UploadDialogProps) {
           {error}
         </p>
       )}
+      {step === "completion-failed" && (
+        <p className="mt-4 text-sm text-muted">File sudah diunggah. Coba kembali menyiapkan pemrosesan tanpa mengunggah ulang.</p>
+      )}
+      {!unlocked && !busy && (
+        <form onSubmit={unlock} className="mt-4 space-y-3">
+          <label htmlFor="upload-unlock-key" className="block text-sm text-muted">Buka akses kembali untuk melanjutkan.</label>
+          <Input id="upload-unlock-key" type="password" value={key} onChange={(event) => setKey(event.target.value)} autoComplete="off" disabled={unlocking} required />
+          <Button type="submit" disabled={unlocking || !key.trim()}>{unlocking ? "Membuka akses…" : "Buka akses"}</Button>
+        </form>
+      )}
       {!busy && (
         <div className="mt-6 flex flex-col-reverse gap-2 border-t border-border pt-4 sm:flex-row sm:justify-end">
           <Button type="button" variant="outline" onClick={onClose}>
             Batal
           </Button>
           {step === "selected" && (
-            <Button type="button" onClick={startUpload}>
+            <Button type="button" onClick={startUpload} disabled={!unlocked}>
               Unggah video
+            </Button>
+          )}
+          {step === "completion-failed" && uploadedId !== null && (
+            <Button type="button" onClick={() => void completeUpload(uploadedId)} disabled={!unlocked}>
+              Coba siapkan pemrosesan lagi
             </Button>
           )}
         </div>

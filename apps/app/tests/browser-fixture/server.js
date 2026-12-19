@@ -1,0 +1,67 @@
+// Local-only, disposable fixture. Never expose this server to a network.
+const port = Number(process.env.FIXTURE_PORT || 18100);
+const mediaDir = process.env.FIXTURE_MEDIA_DIR;
+if (!mediaDir) throw new Error("Set FIXTURE_MEDIA_DIR to the generated media directory");
+const origin = `http://127.0.0.1:${port}`;
+const clients = new Set();
+let session = null;
+let nextId = 4;
+const video = (id, title, status) => ({
+  id, title, status, sourceKey: `source/${id}`, hlsKey: "media/master.m3u8", thumbnailKey: "media/thumbnail.jpg",
+  fileSize: 100000, thumbnailTimestamp: 0, maxQuality: "360", duration: 12, error: null,
+  createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(),
+  playback: { masterUrl: `${origin}/media/master.m3u8`, thumbnailUrl: `${origin}/media/thumbnail.jpg` },
+});
+const videos = new Map([[1, video(1, "Fixture ready", "ready")], [2, video(2, "Fixture job A", "processing")], [3, video(3, "Fixture job B", "processing")]]);
+const cors = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Methods": "GET, POST, PUT, DELETE, OPTIONS", "Access-Control-Allow-Headers": "Content-Type" };
+const json = (body, status = 200) => Response.json(body, { status, headers: cors });
+const server = Bun.serve({ hostname: "127.0.0.1", port, async fetch(req) {
+  const url = new URL(req.url);
+  if (req.method === "OPTIONS") return new Response(null, { headers: cors });
+  if (url.pathname === "/redis" && req.method === "POST") {
+    if (req.headers.get("authorization") !== "Bearer fixture-redis-token") return json({ error: "unauthorized" }, 401);
+    const args = await req.json();
+    if (args[0] === "SET") { session = { token: args[2], expires: Date.now() + args[4] * 1000 }; return json({ result: "OK" }); }
+    if (session && session.expires <= Date.now()) session = null;
+    if (args[0] === "GET") return json({ result: session?.token ?? null });
+    if (args[0] === "EVAL") { const matches = session?.token === args[4]; if (matches) session = null; return json({ result: matches ? 1 : 0 }); }
+    return json({ error: "unsupported command" }, 400);
+  }
+  if (url.pathname === "/api/v1/sse/videos/progress") {
+    let controller;
+    const stream = new ReadableStream({ start(c) { controller = c; clients.add(c); c.enqueue(new TextEncoder().encode(": connected\n\n")); }, cancel() { clients.delete(controller); } });
+    return new Response(stream, { headers: { ...cors, "Content-Type": "text/event-stream", "Cache-Control": "no-cache", Connection: "keep-alive" } });
+  }
+  if (url.pathname === "/control" && req.method === "POST") {
+    const { id, status, percent = 0, persist = false, disconnect = false } = await req.json();
+    if (disconnect) { for (const c of clients) { try { c.close(); } catch {} } clients.clear(); return json({ ok: true }); }
+    if (!videos.has(Number(id)) || !["processing", "finishing", "ready", "failed"].includes(status)) return json({ error: "invalid event" }, 400);
+    if (persist) { const v = videos.get(Number(id)); v.status = status; v.error = status === "failed" ? "Fixture failure" : null; }
+    const data = new TextEncoder().encode(`data: ${JSON.stringify({ id: Number(id), status, percent, updatedAt: new Date().toISOString() })}\n\n`);
+    for (const c of clients) { try { c.enqueue(data); } catch { clients.delete(c); } }
+    return json({ ok: true, clients: clients.size });
+  }
+  if (url.pathname.startsWith("/media/")) {
+    const name = url.pathname.slice(7);
+    if (!/^(master\.m3u8|stream\.m3u8|segment\d+\.ts|thumbnail\.jpg)$/.test(name)) return new Response(null, { status: 404 });
+    const file = Bun.file(`${mediaDir}/${name}`);
+    if (!(await file.exists())) return new Response(null, { status: 404 });
+    const type = name.endsWith(".m3u8") ? "application/vnd.apple.mpegurl" : name.endsWith(".ts") ? "video/mp2t" : "image/jpeg";
+    return new Response(file, { headers: { ...cors, "Content-Type": type } });
+  }
+  if (url.pathname === "/api/v1/videos" && req.method === "GET") return json({ data: [...videos.values()], meta: { page: 1, limit: 100, total: videos.size, totalPages: 1 } });
+  if (url.pathname === "/api/v1/videos/presign" && req.method === "POST") {
+    const input = await req.json(); const v = video(nextId++, input.filename, "uploading"); videos.set(v.id, v);
+    return json({ ...v, upload: { key: String(v.id), method: "PUT", presignUrl: `${origin}/storage/${v.id}`, expiresAt: "2099-01-01T00:00:00Z" } });
+  }
+  if (/^\/storage\/\d+$/.test(url.pathname) && req.method === "PUT") { await req.arrayBuffer(); return new Response(null, { headers: cors }); }
+  const match = url.pathname.match(/^\/api\/v1\/videos\/(\d+)(\/complete)?$/);
+  if (match) {
+    const id = Number(match[1]); const v = videos.get(id); if (!v) return json({ message: "Not found" }, 404);
+    if (req.method === "GET") return json(v);
+    if (req.method === "DELETE") { videos.delete(id); return json({ id, message: "deleted" }); }
+    if (req.method === "POST" && match[2]) { v.status = "processing"; return json(v); }
+  }
+  return json({ message: "Not found" }, 404);
+} });
+console.log(`Fixture backend listening at ${server.url.origin}`);

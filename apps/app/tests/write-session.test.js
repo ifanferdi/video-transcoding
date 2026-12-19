@@ -1,0 +1,99 @@
+import { afterAll, beforeEach, describe, expect, mock, test } from "bun:test";
+import { startFixtureBackend } from "./fixture-backend";
+
+const fixture = startFixtureBackend();
+const jar = new Map();
+mock.module("next/headers", () => ({
+  cookies: async () => ({
+    get: (name) => (jar.has(name) ? { value: jar.get(name) } : undefined),
+    set: (name, value) => jar.set(name, value),
+    delete: (name) => jar.delete(name),
+  }),
+}));
+mock.module("@/config/config", () => ({
+  API_URL: fixture.server.url.origin,
+  UPLOAD_SECRET: "fixture-key",
+  UPLOAD_KEY_TTL: 1,
+  IS_PRODUCTION: false,
+}));
+process.env.OPERATOR_SESSION_REDIS_REST_URL = `${fixture.server.url.origin}/redis`;
+process.env.OPERATOR_SESSION_REDIS_REST_TOKEN = "fixture-redis-token";
+mock.module("server-only", () => ({}));
+const actions = await import("@/features/videos/action");
+const api = await import("@/features/videos/api");
+const input = {
+  filename: "sample.mp4",
+  contentType: "video/mp4",
+  fileSize: 4,
+  thumbnailTimestamp: 0,
+};
+
+beforeEach(() => {
+  jar.clear();
+  fixture.videos.clear();
+  fixture.requests.length = 0;
+  fixture.redisRequests.length = 0;
+});
+afterAll(() => fixture.server.stop(true));
+
+describe("write sessions against isolated backend", () => {
+  test("wrong key and forged cookie cannot start any write", async () => {
+    expect(await actions.unlockSession("wrong")).toEqual({ ok: false });
+    jar.set("write_session", "forged");
+    await expect(actions.presignUploadAction(input)).rejects.toThrow();
+    await expect(actions.uploadCompleteAction(1)).rejects.toThrow();
+    await expect(actions.deleteVideoAction(1)).rejects.toThrow();
+    expect(fixture.requests.filter((r) => r.path !== "/redis")).toHaveLength(0);
+  });
+  test("valid session uploads, completes, lists anonymously, and deletes", async () => {
+    expect(await actions.unlockSession("fixture-key")).toEqual({ ok: true });
+    const video = await actions.presignUploadAction(input);
+    await api.putToPresign(
+      video.upload.presignUrl,
+      new File(["data"], "sample.mp4", { type: "video/mp4" }),
+    );
+    await actions.uploadCompleteAction(video.id);
+    expect((await actions.listVideosAction({})).data[0].status).toBe("queued");
+    await actions.deleteVideoAction(video.id);
+    expect(fixture.videos.size).toBe(0);
+    const put = fixture.requests.find((r) => r.path.startsWith("/storage/"));
+    expect(put.headers.has("authorization")).toBe(false);
+    expect(put.headers.has("cookie")).toBe(false);
+    expect(
+      fixture.redisRequests.some(
+        (r) => r.args[0] === "SET" && r.args[3] === "EX" && r.args[4] === 1,
+      ),
+    ).toBe(true);
+    expect(
+      fixture.redisRequests.every((r) => r.authorization === "Bearer fixture-redis-token"),
+    ).toBe(true);
+  });
+  test("a new session revokes the previous token and stale logout does not revoke the new one", async () => {
+    await actions.unlockSession("fixture-key");
+    const oldToken = jar.get("write_session");
+    await actions.unlockSession("fixture-key");
+    const newToken = jar.get("write_session");
+    jar.set("write_session", oldToken);
+    await expect(actions.presignUploadAction(input)).rejects.toThrow();
+    await actions.lockSession();
+    jar.set("write_session", newToken);
+    expect(await actions.isSessionUnlocked()).toBe(true);
+    expect(fixture.redisRequests.some((r) => r.args[0] === "EVAL")).toBe(true);
+  });
+  test("locked and expired sessions cannot write", async () => {
+    await actions.unlockSession("fixture-key");
+    await actions.lockSession();
+    await expect(actions.deleteVideoAction(1)).rejects.toThrow();
+    await actions.unlockSession("fixture-key");
+    const now = Date.now;
+    Date.now = () => now() + 2000;
+    try {
+      await expect(actions.presignUploadAction(input)).rejects.toThrow();
+      await expect(actions.uploadCompleteAction(1)).rejects.toThrow();
+      await expect(actions.deleteVideoAction(1)).rejects.toThrow();
+      expect(fixture.requests.filter((r) => r.path !== "/redis")).toHaveLength(0);
+    } finally {
+      Date.now = now;
+    }
+  });
+});
