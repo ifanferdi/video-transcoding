@@ -33,6 +33,7 @@ export enum TrancodingStatus {
   PROCESSING = 'processing',
   FINISHING = 'finishing',
   FAILED = 'failed',
+  READY = 'ready',
 }
 
 export interface JobProgressCallback {

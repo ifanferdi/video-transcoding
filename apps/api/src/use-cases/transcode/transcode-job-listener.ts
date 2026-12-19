@@ -29,6 +29,7 @@ const PROGRESS_TTL_SECONDS = config.redis.ttlSeconds;
 
 export default class TranscodeJobListener extends BaseUseCase {
   async execute({ id }: TranscodeJobMessage) {
+    let pendingProgress = Promise.resolve();
     try {
       const video = await this.repositories.videoRepository.findOne({ id });
       if (!video) throw 'Video not found.';
@@ -58,10 +59,11 @@ export default class TranscodeJobListener extends BaseUseCase {
           )
             return;
           lastProgress = { status, percent, thumbnailKey };
-          this.publishProgress(id, status, percent, thumbnailKey);
+          pendingProgress = pendingProgress.then(() => this.publishProgress(id, status, percent, thumbnailKey));
         },
       );
 
+      await pendingProgress;
       await this.repositories.videoRepository.update({
         id: id,
         status: VideoStatus.ready,
@@ -70,8 +72,9 @@ export default class TranscodeJobListener extends BaseUseCase {
         error: null,
       });
 
-      await this.clearProgress(id);
+      await this.publishProgress(id, TrancodingStatus.READY, 100, result.thumbnailKey);
     } catch (error) {
+      await pendingProgress.catch(() => {});
       const message = error instanceof Error ? error.message : String(error);
 
       await this.repositories.videoRepository.update({
@@ -81,7 +84,6 @@ export default class TranscodeJobListener extends BaseUseCase {
       });
 
       await this.publishProgress(id, TrancodingStatus.FAILED, 0);
-      await this.clearProgress(id);
 
       // rethrow → BullMQ menandai job gagal (attempts/backoff menangani retry)
       throw error;
