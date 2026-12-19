@@ -1,5 +1,6 @@
 import config from '@/config/storage.config';
 import { ErrorBadRequest } from '@/helpers/error.helper';
+import type { Video } from '@/infrastructure/database/prisma/generated/client';
 import { VideoStatus } from '@/infrastructure/database/prisma/generated/enums';
 import BaseUseCase from '@/use-cases/_base-use-case';
 import { CreateMultipartDto, validateVideoExtension } from '@/validations/video-validation';
@@ -30,7 +31,9 @@ export default class GenerateMultipartPresignUrl extends BaseUseCase {
       contentType,
     );
 
-    const video = await this.repositories.videoRepository.store({
+    let video: Video | undefined;
+    try {
+    video = await this.repositories.videoRepository.store({
       title,
       sourceKey,
       status: VideoStatus.uploading,
@@ -39,7 +42,7 @@ export default class GenerateMultipartPresignUrl extends BaseUseCase {
 
     await this.redisRepository.set(
       `multipart:${uploadId}`,
-      { id: video.id, uploadId, key: sourceKey, totalParts },
+      { id: video!.id, uploadId, key: sourceKey, totalParts },
       60 * 60 * 24,
     );
 
@@ -66,5 +69,17 @@ export default class GenerateMultipartPresignUrl extends BaseUseCase {
         presignPartUrls,
       },
     };
+    } catch (error) {
+      // Only remove the record after the remote upload has been aborted. If storage
+      // is unavailable, retain any recorded session for later cleanup.
+      try {
+        await this.repositories.tools.storageRepository.abortMultipartUpload(sourceKey, uploadId);
+        await this.redisRepository.delete(`multipart:${uploadId}`);
+        if (video) await this.repositories.videoRepository.destroy(video.id);
+      } catch (cleanupError) {
+        console.error('Multipart initialization cleanup failed', { uploadId, sourceKey, cleanupError });
+      }
+      throw error;
+    }
   }
 }
