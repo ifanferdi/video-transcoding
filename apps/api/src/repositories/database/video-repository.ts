@@ -16,10 +16,10 @@ export default class VideoRepository
   async claimTranscode(id: number, duration: number, maxQuality: string) {
     return this.prisma.$transaction(async (tx) => {
       const claimed = await tx.video.updateMany({
-        where: { id, status: 'uploading' },
+        where: { id, status: { in: ['uploading', 'failed'] } },
         data: { status: 'queued', duration, maxQuality, error: null },
       });
-      if (claimed.count) await tx.transcodeDispatch.create({ data: { videoId: id } });
+      if (claimed.count) await tx.transcodeDispatch.upsert({ where: { videoId: id }, create: { videoId: id }, update: { deliveredAt: null, revision: { increment: 1 } } });
       return claimed.count === 1;
     });
   }

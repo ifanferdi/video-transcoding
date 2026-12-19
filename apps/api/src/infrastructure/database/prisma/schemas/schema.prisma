@@ -43,6 +43,7 @@ model Video {
 model TranscodeDispatch {
   id          Int      @id @default(autoincrement())
   videoId     Int      @unique
+  revision    Int      @default(1)
   deliveredAt DateTime? @db.Timestamptz
   video       Video    @relation(fields: [videoId], references: [id], onDelete: Cascade)
 

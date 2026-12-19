@@ -11,8 +11,11 @@ export class TranscodeDispatcher {
     const pending = await this.db.transcodeDispatch.findMany({ where: { deliveredAt: null }, take: 100 });
     for (const item of pending) {
       try {
-        await this.queue.publishJob('transcode.jobs', { id: item.videoId }, 0, false, false, `transcode-${item.id}`);
-        await this.db.transcodeDispatch.updateMany({ where: { id: item.id, deliveredAt: null }, data: { deliveredAt: new Date() } });
+        const job = await this.queue.publishJob('transcode.jobs', { id: item.videoId }, 0, false, false, `transcode-${item.id}`);
+        const state = await job.getState();
+        if (state === 'failed') await job.retry();
+        if (state === 'completed') throw new Error('Completed job conflicts with pending dispatch.');
+        await this.db.transcodeDispatch.updateMany({ where: { id: item.id, revision: item.revision, deliveredAt: null }, data: { deliveredAt: new Date() } });
       } catch (error) {
         console.error('Unable to dispatch transcode job; will retry', error);
       }

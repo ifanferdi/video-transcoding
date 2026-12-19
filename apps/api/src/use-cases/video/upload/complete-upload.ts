@@ -15,9 +15,9 @@ export default class CompleteUpload extends BaseUseCase {
     const video = await this.repositories.videoRepository.findOne({ id });
     if (!video) throw new ErrorNotFound('Video not found.');
 
-    if (video.status === VideoStatus.queued) return video;
+    if (video.status === VideoStatus.queued || video.status === VideoStatus.processing || video.status === VideoStatus.ready) return video;
 
-    if (video.status !== VideoStatus.uploading)
+    if (video.status !== VideoStatus.uploading && video.status !== VideoStatus.failed)
       throw new ErrorBadRequest(`Video already ${video.status}.`);
 
     const sourceKey = video.sourceKey;

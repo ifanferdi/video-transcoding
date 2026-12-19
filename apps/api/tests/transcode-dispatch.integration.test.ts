@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test';
 import { prisma } from '../src/infrastructure/database/prisma/prisma';
 import VideoRepository from '../src/repositories/database/video-repository';
 import { TranscodeDispatcher } from '../src/use-cases/transcode/transcode-dispatcher';
+import BullMqRepository from '../src/repositories/bullmq/bullmq-repository';
 
 test.skipIf(!process.env.DATABASE_URL?.includes('/durable_test'))('concurrent completion creates one durable intent and failed publishing is retried', async () => {
   const video = await prisma.video.create({ data: { title: 'fixture', sourceKey: `fixture/${crypto.randomUUID()}` } });
@@ -13,7 +14,7 @@ test.skipIf(!process.env.DATABASE_URL?.includes('/durable_test'))('concurrent co
     expect(intents).toHaveLength(1);
     const calls: string[] = [];
     let fail = true;
-    const queue = { publishJob: async (...args: any[]) => { calls.push(args[5]); if (fail) throw new Error('fixture offline'); } };
+    const queue = { publishJob: async (...args: any[]) => { calls.push(args[5]); if (fail) throw new Error('fixture offline'); return { getState: async () => 'waiting' }; } };
     const dispatcher = new TranscodeDispatcher(queue as any);
     await dispatcher.flush();
     expect((await prisma.transcodeDispatch.findUniqueOrThrow({ where: { videoId: video.id } })).deliveredAt).toBeNull();
@@ -21,7 +22,32 @@ test.skipIf(!process.env.DATABASE_URL?.includes('/durable_test'))('concurrent co
     await dispatcher.flush();
     expect((await prisma.transcodeDispatch.findUniqueOrThrow({ where: { videoId: video.id } })).deliveredAt).not.toBeNull();
     expect(calls).toEqual([`transcode-${intents[0].id}`, `transcode-${intents[0].id}`]);
+    await prisma.video.update({ where: { id: video.id }, data: { status: 'failed' } });
+    expect(await repo.claimTranscode(video.id, 10, '360p')).toBe(true);
+    let retried = false;
+    const retryQueue = { publishJob: async () => ({ getState: async () => 'failed', retry: async () => { retried = true; } }) };
+    await new TranscodeDispatcher(retryQueue as any).flush();
+    expect(retried).toBe(true);
   } finally {
+    await prisma.video.delete({ where: { id: video.id } });
+  }
+});
+
+test.skipIf(!process.env.DATABASE_URL?.includes('/durable_test') || !process.env.REDIS_URL?.endsWith('/14'))('two dispatchers publish one retained job to isolated Redis', async () => {
+  const video = await prisma.video.create({ data: { title: 'fixture redis', sourceKey: `fixture/${crypto.randomUUID()}` } });
+  const queue = new BullMqRepository();
+  let jobId: string | undefined;
+  try {
+    await new VideoRepository().claimTranscode(video.id, 10, '360p');
+    const intent = await prisma.transcodeDispatch.findUniqueOrThrow({ where: { videoId: video.id } });
+    jobId = `transcode-${intent.id}`;
+    await Promise.all([new TranscodeDispatcher(queue).flush(), new TranscodeDispatcher(queue).flush()]);
+    const jobs = await queue.getQueue('transcode.jobs').getJobs(['waiting', 'active', 'delayed', 'completed', 'failed']);
+    expect(jobs.filter((job) => job.id === jobId)).toHaveLength(1);
+    expect((await prisma.transcodeDispatch.findUniqueOrThrow({ where: { videoId: video.id } })).deliveredAt).not.toBeNull();
+  } finally {
+    if (jobId) await (await queue.getQueue('transcode.jobs').getJob(jobId))?.remove();
+    await queue.close();
     await prisma.video.delete({ where: { id: video.id } });
   }
 });
