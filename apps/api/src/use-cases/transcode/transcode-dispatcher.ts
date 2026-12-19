@@ -16,11 +16,12 @@ export class TranscodeDispatcher {
       this.cursor = item.id;
       try {
         await this.db.$transaction(async (tx) => {
-          const rows = await tx.$queryRaw<{ status: string; db_now: Date }[]>`SELECT status, now() AS db_now FROM videos WHERE id = ${item.videoId} FOR UPDATE`;
+          const rows = await tx.$queryRaw<{ status: string }[]>`SELECT status FROM videos WHERE id = ${item.videoId} FOR UPDATE`;
+          const [{ db_now }] = await tx.$queryRaw<{ db_now: Date }[]>`SELECT clock_timestamp() AS db_now`;
           if (!['queued', 'processing'].includes(rows[0]?.status ?? '')) return;
           const current = await tx.transcodeDispatch.findUnique({ where: { id: item.id } });
           if (!current || current.revision !== item.revision) return;
-          if (rows[0]?.status === 'processing' && (!current.leaseUntil || current.leaseUntil > rows[0].db_now)) return;
+          if (rows[0]?.status === 'processing' && (!current.leaseUntil || current.leaseUntil > db_now)) return;
           const job = await this.queue.publishJob('transcode.jobs', { id: item.videoId, dispatchId: item.id, revision: item.revision }, 0, false, false, `transcode-${item.id}-${item.revision}`);
           const state = await job.getState();
           if (state === 'failed') await job.retry();

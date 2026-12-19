@@ -32,6 +32,7 @@ export default class TranscodeJobListener extends BaseUseCase {
     const attempt = await this.repositories.videoRepository.claimDispatch(id, dispatchId, revision);
     if (attempt === null) throw new Error('Transcode dispatch is not claimable; retry later');
     let leaseLost = false;
+    let attemptOutputPrefix: string | undefined;
     const heartbeat = setInterval(() => { void this.repositories.videoRepository.renewDispatch(dispatchId, revision, attempt).then(ok => { if (!ok) leaseLost = true; }).catch(() => { leaseLost = true; }); }, 3000);
     let pendingProgress = Promise.resolve();
     let transcodeCompleted = false;
@@ -43,6 +44,7 @@ export default class TranscodeJobListener extends BaseUseCase {
 
       const sourceKey = video.sourceKey;
       const outputPrefix = `${sourceKeyToOutputPrefix(sourceKey)}/generation-${dispatchId}-${revision}-${attempt}`;
+      attemptOutputPrefix = outputPrefix;
       const thumbnailTimestamp = video.thumbnailTimestamp ?? DEFAULT_THUMBNAIL_TIMESTAMP;
       let lastProgress:
         { status: TrancodingStatus; percent: number; thumbnailKey?: string } | undefined;
@@ -66,7 +68,7 @@ export default class TranscodeJobListener extends BaseUseCase {
             return;
           lastProgress = { status, percent, thumbnailKey };
           pendingProgress = pendingProgress.then(() =>
-            this.repositories.videoRepository.recordProgress(id, dispatchId, revision, attempt, status, percent, thumbnailKey ? { id, thumbnailKey } : undefined).then(() => {}).catch((error) =>
+            this.repositories.videoRepository.recordProgress(id, dispatchId, revision, attempt, status, percent, thumbnailKey ? { id, thumbnailKey } : undefined).then(ok => { if (!ok) leaseLost = true; }).catch((error) =>
               console.error("Failed to publish progress", error),
             ),
           );
@@ -83,7 +85,7 @@ export default class TranscodeJobListener extends BaseUseCase {
         thumbnailKey: result.thumbnailKey,
         error: null,
       });
-      if (!recorded) throw new Error("Transcode lease lost before completion");
+      if (!recorded) { leaseLost = true; throw new Error("Transcode lease lost before completion"); }
 
     } catch (error) {
       await pendingProgress.catch(() => {});
@@ -100,6 +102,9 @@ export default class TranscodeJobListener extends BaseUseCase {
       throw error;
     } finally {
       clearInterval(heartbeat);
+      if (leaseLost && attemptOutputPrefix) {
+        await this.repositories.tools.storageRepository.deletePrefix(`${attemptOutputPrefix}/`).catch(error => console.error("Failed to clean stale attempt output", error));
+      }
     }
   }
 

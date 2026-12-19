@@ -60,7 +60,7 @@ test('a rejected terminal write cannot report job success', async () => {
     claimDispatch: async () => 1,
     findOne: async () => ({ sourceKey: 'video/source.mp4' }),
     recordProgress: async () => false,
-  }, tools: { redisRepository: {} } };
+  }, tools: { redisRepository: {}, storageRepository: { deletePrefix: async () => {} } } };
   const worker = new TranscodeJobListener(null as any);
   (worker as any).processTranscodeJob = async () => ({ masterPlaylistKey: 'master', thumbnailKey: 'thumb' });
   await expect(worker.execute({ id: 1, dispatchId: 2, revision: 1 })).rejects.toThrow('lease lost before completion');

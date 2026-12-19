@@ -15,10 +15,11 @@ export default class VideoRepository
 {
   async recordProgress(id: number, dispatchId: number, revision: number, attempt: number, status: string, percent: number, data?: UpdateVideoDto) {
     return this.prisma.$transaction(async (tx) => {
-      const rows = await tx.$queryRaw<{id: number; db_now: Date}[]>`SELECT id, now() AS db_now FROM videos WHERE id = ${id} FOR UPDATE`;
+      const rows = await tx.$queryRaw<{id: number}[]>`SELECT id FROM videos WHERE id = ${id} FOR UPDATE`;
       if (!rows.length) return false;
+      const [{ db_now }] = await tx.$queryRaw<{ db_now: Date }[]>`SELECT clock_timestamp() AS db_now`;
       const dispatch = await tx.transcodeDispatch.findUnique({ where: { id: dispatchId } });
-      if (!dispatch || dispatch.videoId !== id || dispatch.revision !== revision || dispatch.attempt !== attempt || !dispatch.leaseUntil || dispatch.leaseUntil <= rows[0].db_now) return false;
+      if (!dispatch || dispatch.videoId !== id || dispatch.revision !== revision || dispatch.attempt !== attempt || !dispatch.leaseUntil || dispatch.leaseUntil <= db_now) return false;
       const video = data ? await tx.video.update({ where: { id }, data }) : await tx.video.findUniqueOrThrow({ where: { id } });
       await tx.terminalProgressOutbox.create({ data: { videoId: id, dispatchId, revision, attempt, status, percent, videoUpdatedAt: video.updatedAt } });
       return true;
@@ -38,21 +39,22 @@ export default class VideoRepository
 
   async claimDispatch(videoId: number, dispatchId: number, revision: number) {
     return this.prisma.$transaction(async (tx) => {
-      const rows = await tx.$queryRaw<{ id: number; db_now: Date }[]>`SELECT id, now() AS db_now FROM videos WHERE id = ${videoId} FOR UPDATE`;
+      const rows = await tx.$queryRaw<{ id: number }[]>`SELECT id FROM videos WHERE id = ${videoId} FOR UPDATE`;
       if (!rows.length) return null;
+      const [{ db_now }] = await tx.$queryRaw<{ db_now: Date }[]>`SELECT clock_timestamp() AS db_now`;
       const dispatch = await tx.transcodeDispatch.findUnique({ where: { id: dispatchId } });
       const video = await tx.video.findUnique({ where: { id: videoId } });
       if (!dispatch || dispatch.videoId !== videoId || dispatch.revision !== revision || !video) return null;
-      if (!['queued', 'failed'].includes(video.status) && !(video.status === 'processing' && dispatch.leaseUntil && dispatch.leaseUntil <= rows[0].db_now)) return null;
-      const claim = await tx.transcodeDispatch.update({ where: { id: dispatchId }, data: { attempt: { increment: 1 }, leaseUntil: new Date(rows[0].db_now.getTime() + 10000) } });
+      if (!['queued', 'failed'].includes(video.status) && !(video.status === 'processing' && dispatch.leaseUntil && dispatch.leaseUntil <= db_now)) return null;
+      const claim = await tx.transcodeDispatch.update({ where: { id: dispatchId }, data: { attempt: { increment: 1 }, leaseUntil: new Date(db_now.getTime() + 10000) } });
       await tx.video.update({ where: { id: videoId }, data: { status: 'processing' } });
       return claim.attempt;
     });
   }
 
   async renewDispatch(dispatchId: number, revision: number, attempt: number) {
-    return (await this.prisma.$executeRaw`UPDATE transcode_dispatches SET "leaseUntil" = now() + interval '10 seconds'
-      WHERE id = ${dispatchId} AND revision = ${revision} AND attempt = ${attempt} AND "leaseUntil" > now()`) === 1;
+    return (await this.prisma.$executeRaw`UPDATE transcode_dispatches SET "leaseUntil" = clock_timestamp() + interval '10 seconds'
+      WHERE id = ${dispatchId} AND revision = ${revision} AND attempt = ${attempt} AND "leaseUntil" > clock_timestamp()`) === 1;
   }
 
   async destroyIfStatus(id: number, status: Video['status']) {

@@ -54,3 +54,28 @@ test.skipIf(!process.env.DATABASE_URL?.includes('/sse_generation_test'))('old ge
     redis.close();
   }
 });
+
+test.skipIf(!process.env.DATABASE_URL?.includes('/sse_generation_test'))('lease expiry while blocked on row lock rejects stale progress', async () => {
+  const video = await prisma.video.create({ data: { title: 'lease fixture', sourceKey: `fixture/${crypto.randomUUID()}`, status: 'queued' } });
+  try {
+    const dispatch = await prisma.transcodeDispatch.create({ data: { videoId: video.id } });
+    const repo = new VideoRepository();
+    const attempt = await repo.claimDispatch(video.id, dispatch.id, 1);
+    expect(attempt).toBe(1);
+    await prisma.transcodeDispatch.update({ where: { id: dispatch.id }, data: { leaseUntil: new Date(Date.now() + 1000) } });
+    let locked!: () => void;
+    const ready = new Promise<void>(resolve => { locked = resolve; });
+    const lock = prisma.$transaction(async tx => {
+      await tx.$queryRaw`SELECT id FROM videos WHERE id = ${video.id} FOR UPDATE`;
+      locked();
+      await new Promise(resolve => setTimeout(resolve, 1500));
+    });
+    await ready;
+    const write = repo.recordProgress(video.id, dispatch.id, 1, 1, 'processing', 99);
+    await lock;
+    expect(await write).toBe(false);
+  } finally {
+    await prisma.terminalProgressOutbox.deleteMany({ where: { videoId: video.id } });
+    await prisma.video.delete({ where: { id: video.id } });
+  }
+});
