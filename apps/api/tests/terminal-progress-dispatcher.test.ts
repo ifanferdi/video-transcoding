@@ -1,24 +1,13 @@
 import { expect, test } from 'bun:test';
 import { TerminalProgressDispatcher } from '../src/use-cases/transcode/terminal-progress-dispatcher';
-test('retry after publisher failure and skip stale terminal status', async () => {
-  let deliveredAt: Date | null = null;
-  let status = 'ready';
-  let fail = true;
+test('retries publisher failures and skips stale revisions', async () => {
+  let deliveredAt: Date | null = null, revision = 1, fail = true;
   const sent: string[] = [];
-  const item = { id: 1, videoId: 7, status: 'ready', createdAt: new Date(), videoUpdatedAt: new Date(0), deliveredAt: null };
-  const tx = { $queryRaw: async () => [{ status, thumbnailKey: null, updatedAt: new Date(0) }], terminalProgressOutbox: { findUnique: async () => ({ ...item, deliveredAt }), update: async () => { deliveredAt = new Date(); } } };
-  const db = { terminalProgressOutbox: { findMany: async () => deliveredAt ? [] : [item] }, $transaction: async (fn: any) => fn(tx) };
-  const redis = { hset: async () => { if (fail) throw Error('offline'); }, publish: async (_: string, value: string) => sent.push(value) };
+  const item = { id: 1, videoId: 7, dispatchId: 4, revision: 1, percent: 100, status: 'ready', createdAt: new Date() };
+  const db = { terminalProgressOutbox: { findMany: async () => deliveredAt ? [] : [item], updateMany: async () => { deliveredAt = new Date(); } }, video: { findUnique: async () => ({ thumbnailKey: null }) }, transcodeDispatch: { findUnique: async () => ({ videoId: 7, revision }) } };
+  const redis = { publishProgressFenced: async (...args: any[]) => { if (fail) throw Error('offline'); sent.push(args[6]); } };
   const dispatcher = new TerminalProgressDispatcher(redis as any, db as any);
-  await dispatcher.flush();
-  expect(deliveredAt).toBeNull();
-  fail = false;
-  await dispatcher.flush();
-  expect(JSON.parse(sent[0]).status).toBe('ready');
-  expect(deliveredAt).not.toBeNull();
-  deliveredAt = null;
-  status = 'processing';
-  await dispatcher.flush();
-  expect(sent).toHaveLength(1);
-  expect(deliveredAt).not.toBeNull();
+  await dispatcher.flush(); expect(deliveredAt).toBeNull();
+  fail = false; await dispatcher.flush(); expect(JSON.parse(sent[0]).status).toBe('ready');
+  deliveredAt = null; revision = 2; await dispatcher.flush(); expect(sent).toHaveLength(1); expect(deliveredAt).not.toBeNull();
 });

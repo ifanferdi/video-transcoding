@@ -11,20 +11,17 @@ export class TerminalProgressDispatcher {
     const pending = await this.db.terminalProgressOutbox.findMany({ where: { deliveredAt: null }, orderBy: { id: 'asc' }, take: 100 });
     for (const item of pending) {
       try {
-        await this.db.$transaction(async (tx) => {
-          const rows = await tx.$queryRaw<Array<{ status: string; thumbnailKey: string | null; updatedAt: Date }>>`
-            SELECT status, "thumbnailKey", "updatedAt" FROM videos WHERE id = ${item.videoId} FOR UPDATE`;
-          const current = await tx.terminalProgressOutbox.findUnique({ where: { id: item.id } });
-          if (!current || current.deliveredAt) return;
-          if (rows[0]?.status === item.status && rows[0].updatedAt.getTime() === item.videoUpdatedAt.getTime()) {
-            const payload = JSON.stringify({ id: item.videoId, status: item.status,
-              percent: item.status === 'ready' ? 100 : 0, updatedAt: item.createdAt,
-              ...(rows[0].thumbnailKey ? { isThumbnailReady: true } : {}) });
-            await this.redis.hset(config.redis.progressActiveKey, String(item.videoId), payload, config.redis.ttlSeconds);
-            await this.redis.publish(config.redis.progressChannelPrefix, payload);
-          }
-          await tx.terminalProgressOutbox.update({ where: { id: item.id }, data: { deliveredAt: new Date() } });
-        });
+        const [video, dispatch] = await Promise.all([
+          this.db.video.findUnique({ where: { id: item.videoId } }),
+          this.db.transcodeDispatch.findUnique({ where: { id: item.dispatchId } }),
+        ]);
+        if (video && dispatch?.videoId === item.videoId && dispatch.revision === item.revision) {
+          const payload = JSON.stringify({ id: item.videoId, status: item.status, percent: item.percent,
+            updatedAt: item.createdAt, ...(video.thumbnailKey ? { isThumbnailReady: true } : {}) });
+          await this.redis.publishProgressFenced(config.redis.progressActiveKey, config.redis.progressChannelPrefix,
+            item.videoId, item.dispatchId, item.revision, item.id, payload, config.redis.ttlSeconds);
+        }
+        await this.db.terminalProgressOutbox.updateMany({ where: { id: item.id, deliveredAt: null }, data: { deliveredAt: new Date() } });
       } catch (error) { console.error('Unable to deliver terminal progress; will retry', error); }
     }
   }

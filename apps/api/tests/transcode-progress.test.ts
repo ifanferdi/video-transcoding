@@ -15,10 +15,11 @@ test('a Redis failure when publishing ready does not overwrite a completed video
     },
     tools: { redisRepository: { hset: async () => { throw new Error('redis unavailable'); }, publish: async () => {} } },
   };
-  repositories.videoRepository.updateTerminal = repositories.videoRepository.update;
+  repositories.videoRepository.claimDispatch = async () => { updates.push({ status: 'processing' }); return true; };
+  repositories.videoRepository.recordProgress = async (_id: number, _dispatch: number, _revision: number, status: string, _percent: number, data: any) => { if (data) updates.push(data); return true; };
   const worker = new TranscodeJobListener(null as any);
   (worker as any).processTranscodeJob = async () => ({ masterPlaylistKey: 'master.m3u8', thumbnailKey: 'thumb.jpg' });
-  await expect(worker.execute({ id: 1 })).resolves.toBeUndefined();
+  await expect(worker.execute({ id: 1, dispatchId: 2, revision: 1 })).resolves.toBeUndefined();
   expect(updates.map(update => update.status)).toEqual(['processing', 'ready']);
 });
 
@@ -28,14 +29,15 @@ test('progress publication failure does not fail transcoding or prevent ready', 
     videoRepository: { findOne: async () => ({ sourceKey: 'video/source.mp4' }), update: async (value: any) => updates.push(value) },
     tools: { redisRepository: { hset: async () => { throw new Error('redis unavailable'); }, publish: async () => {} } },
   };
-  repositories.videoRepository.updateTerminal = repositories.videoRepository.update;
+  repositories.videoRepository.claimDispatch = async () => { updates.push({ status: 'processing' }); return true; };
+  repositories.videoRepository.recordProgress = async (_id: number, _dispatch: number, _revision: number, status: string, _percent: number, data: any) => { if (data) updates.push(data); return true; };
   const worker = new TranscodeJobListener(null as any);
   (worker as any).processTranscodeJob = async (_: any, progress: any) => {
     progress('processing', 1);
     await new Promise(resolve => setTimeout(resolve, 0));
     return { masterPlaylistKey: 'master.m3u8', thumbnailKey: 'thumb.jpg' };
   };
-  await expect(worker.execute({ id: 1 })).resolves.toBeUndefined();
+  await expect(worker.execute({ id: 1, dispatchId: 2, revision: 1 })).resolves.toBeUndefined();
   expect(updates.map(update => update.status)).toEqual(['processing', 'ready']);
 });
 
@@ -44,10 +46,11 @@ test('a terminal database failure does not mark completed transcoding as failed'
   repositories = { videoRepository: {
     findOne: async () => ({ sourceKey: 'video/source.mp4' }),
     update: async (value: any) => updates.push(value),
-    updateTerminal: async (value: any) => { updates.push(value); throw new Error('db offline'); },
+    claimDispatch: async () => { updates.push({ status: 'processing' }); return true; },
+    recordProgress: async (_id: number, _dispatch: number, _revision: number, _status: string, _percent: number, data: any) => { updates.push(data); throw new Error('db offline'); },
   }, tools: { redisRepository: { hset: async () => {}, publish: async () => {} } } };
   const worker = new TranscodeJobListener(null as any);
   (worker as any).processTranscodeJob = async () => ({ masterPlaylistKey: 'master', thumbnailKey: 'thumb' });
-  await expect(worker.execute({ id: 1 })).rejects.toThrow('db offline');
+  await expect(worker.execute({ id: 1, dispatchId: 2, revision: 1 })).rejects.toThrow('db offline');
   expect(updates.map(x => x.status)).toEqual(['processing', 'ready']);
 });

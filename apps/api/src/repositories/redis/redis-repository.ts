@@ -39,6 +39,22 @@ export default class RedisRepository {
     if (expiredTime) await this.redisClient.expire(key, expiredTime);
   }
 
+  async publishProgressFenced(key: string, channel: string, videoId: number, dispatchId: number, revision: number, sequence: number, message: string, ttl: number) {
+    const script = `
+      local old = redis.call('HGET', KEYS[2], ARGV[1])
+      local generation = tonumber(ARGV[2]); local revision = tonumber(ARGV[3]); local seq = tonumber(ARGV[4])
+      if old then
+        local d, r, s = string.match(old, '^(%d+):(%d+):(%d+)$')
+        d=tonumber(d); r=tonumber(r); s=tonumber(s)
+        if d > generation or (d == generation and (r > revision or (r == revision and s >= seq))) then return 0 end
+      end
+      redis.call('HSET', KEYS[2], ARGV[1], ARGV[2] .. ':' .. ARGV[3] .. ':' .. ARGV[4])
+      redis.call('HSET', KEYS[1], ARGV[1], ARGV[5])
+      redis.call('EXPIRE', KEYS[1], ARGV[6]); redis.call('EXPIRE', KEYS[2], ARGV[6])
+      redis.call('PUBLISH', ARGV[7], ARGV[5]); return 1`;
+    return this.redisClient.send('EVAL', [script, '2', key, `${key}:sequence`, String(videoId), String(dispatchId), String(revision), String(sequence), message, String(ttl), channel]);
+  }
+
   async hdel(key: string, field: string) {
     return this.redisClient.hdel(key, field);
   }

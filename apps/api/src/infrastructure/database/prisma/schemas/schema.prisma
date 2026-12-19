@@ -43,6 +43,9 @@ model Video {
 model TerminalProgressOutbox {
   id          Int      @id @default(autoincrement())
   videoId     Int
+  dispatchId  Int
+  revision    Int
+  percent     Int
   status      String
   videoUpdatedAt DateTime @db.Timestamptz
   createdAt   DateTime @default(now()) @db.Timestamptz
