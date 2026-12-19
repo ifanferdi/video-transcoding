@@ -17,7 +17,7 @@ export class TranscodeDispatcher {
           if (rows[0]?.status !== 'queued') return;
           const current = await tx.transcodeDispatch.findUnique({ where: { id: item.id } });
           if (!current || current.revision !== item.revision) return;
-          const job = await this.queue.publishJob('transcode.jobs', { id: item.videoId }, 0, false, false, `transcode-${item.id}`);
+          const job = await this.queue.publishJob('transcode.jobs', { id: item.videoId, dispatchId: item.id, revision: item.revision }, 0, false, false, `transcode-${item.id}-${item.revision}`);
           const state = await job.getState();
           if (state === 'failed') await job.retry();
           if (state === 'completed') throw new Error('Completed job conflicts with pending dispatch.');

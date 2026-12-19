@@ -21,9 +21,10 @@ test.skipIf(!process.env.DATABASE_URL?.includes('/durable_test'))('concurrent co
     fail = false;
     await dispatcher.flush();
     expect((await prisma.transcodeDispatch.findUniqueOrThrow({ where: { videoId: video.id } })).deliveredAt).not.toBeNull();
-    expect(calls).toEqual([`transcode-${intents[0].id}`, `transcode-${intents[0].id}`]);
+    expect(calls).toEqual([`transcode-${intents[0].id}-1`, `transcode-${intents[0].id}-1`]);
     await prisma.video.update({ where: { id: video.id }, data: { status: 'failed' } });
     expect(await repo.claimTranscode(video.id, 10, '360p')).toBe(true);
+    expect(await repo.claimDispatch(video.id, intents[0].id, 1)).toBe(false);
     let retried = false;
     const retryQueue = { publishJob: async () => ({ getState: async () => 'failed', retry: async () => { retried = true; } }) };
     await new TranscodeDispatcher(retryQueue as any).flush();
@@ -44,6 +45,19 @@ test.skipIf(!process.env.DATABASE_URL?.includes('/durable_test'))('delete and co
   }
 });
 
+test.skipIf(!process.env.DATABASE_URL?.includes('/durable_test'))('failed cleanup retains the video and retry deletes it', async () => {
+  const video = await prisma.video.create({ data: { title: 'fixture cleanup', status: 'ready', sourceKey: `fixture/${crypto.randomUUID()}` } });
+  const repo = new VideoRepository();
+  try {
+    await expect(repo.destroyAfterCleanup(video.id, async () => { throw new Error('storage offline'); })).rejects.toThrow('storage offline');
+    expect(await prisma.video.findUnique({ where: { id: video.id } })).not.toBeNull();
+    expect(await repo.destroyAfterCleanup(video.id, async () => {})).toBe(true);
+    expect(await prisma.video.findUnique({ where: { id: video.id } })).toBeNull();
+  } finally {
+    await prisma.video.deleteMany({ where: { id: video.id } });
+  }
+});
+
 test.skipIf(!process.env.DATABASE_URL?.includes('/durable_test') || !process.env.REDIS_URL?.endsWith('/14'))('two dispatchers publish one retained job to isolated Redis', async () => {
   const video = await prisma.video.create({ data: { title: 'fixture redis', sourceKey: `fixture/${crypto.randomUUID()}` } });
   const queue = new BullMqRepository();
@@ -51,7 +65,7 @@ test.skipIf(!process.env.DATABASE_URL?.includes('/durable_test') || !process.env
   try {
     await new VideoRepository().claimTranscode(video.id, 10, '360p');
     const intent = await prisma.transcodeDispatch.findUniqueOrThrow({ where: { videoId: video.id } });
-    jobId = `transcode-${intent.id}`;
+    jobId = `transcode-${intent.id}-${intent.revision}`;
     await Promise.all([new TranscodeDispatcher(queue).flush(), new TranscodeDispatcher(queue).flush()]);
     const jobs = await queue.getQueue('transcode.jobs').getJobs(['waiting', 'active', 'delayed', 'completed', 'failed']);
     expect(jobs.filter((job) => job.id === jobId)).toHaveLength(1);

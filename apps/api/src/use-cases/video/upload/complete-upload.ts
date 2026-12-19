@@ -8,6 +8,8 @@ import { VideoStatus } from '@/infrastructure/database/prisma/generated/enums';
 import BaseUseCase from '@/use-cases/_base-use-case';
 export interface TranscodeJobMessage {
   id: number;
+  dispatchId: number;
+  revision: number;
 }
 
 export default class CompleteUpload extends BaseUseCase {

@@ -24,8 +24,33 @@ export default class VideoRepository
     });
   }
 
+  async claimDispatch(videoId: number, dispatchId: number, revision: number) {
+    return this.prisma.$transaction(async (tx) => {
+      const rows = await tx.$queryRaw<{ id: number }[]>`SELECT id FROM videos WHERE id = ${videoId} FOR UPDATE`;
+      if (!rows.length) return false;
+      const dispatch = await tx.transcodeDispatch.findUnique({ where: { id: dispatchId } });
+      if (!dispatch || dispatch.videoId !== videoId || dispatch.revision !== revision) return false;
+      return (await tx.video.updateMany({ where: { id: videoId, status: { in: ['queued', 'failed'] } }, data: { status: 'processing' } })).count === 1;
+    });
+  }
+
   async destroyIfStatus(id: number, status: Video['status']) {
     return (await this.prisma.video.deleteMany({ where: { id, status } })).count === 1;
+  }
+
+  async destroyAfterCleanup(id: number, cleanup: (video: Video) => Promise<void>) {
+    return this.prisma.$transaction(async (tx) => {
+      const rows = await tx.$queryRaw<{ id: number }[]>`SELECT id FROM videos WHERE id = ${id} FOR UPDATE`;
+      if (!rows.length) return false;
+      const video = await tx.video.findUniqueOrThrow({ where: { id } });
+      await cleanup(video);
+      await tx.video.delete({ where: { id } });
+      return true;
+    }, { timeout: 120000 });
+  }
+
+  findTranscodeDispatch(id: number) {
+    return this.prisma.transcodeDispatch.findUnique({ where: { videoId: id } });
   }
   async findAll<T = Video>(params: Partial<FindAllVideoDto>) {
     const page = params?.page || 1;

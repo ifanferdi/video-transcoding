@@ -72,7 +72,7 @@ export default class VideoController extends BaseController {
     const { id } = BaseFindById.parse({ id: req.params.id });
     const result = await this.useCases.videoUseCase.deleteVideo.execute(id);
 
-    res.status(202).json(result);
+    res.status(200).json(result);
   });
 
   realtimeProgress = asyncHandler(async (_req: e.Request, res: e.Response) => {
