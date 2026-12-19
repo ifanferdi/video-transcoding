@@ -59,7 +59,11 @@ export default class TranscodeJobListener extends BaseUseCase {
           )
             return;
           lastProgress = { status, percent, thumbnailKey };
-          pendingProgress = pendingProgress.then(() => this.publishProgress(id, status, percent, thumbnailKey));
+          pendingProgress = pendingProgress.then(() =>
+            this.publishProgress(id, status, percent, thumbnailKey).catch((error) =>
+              console.error("Failed to publish progress", error),
+            ),
+          );
         },
       );
 
@@ -86,7 +90,9 @@ export default class TranscodeJobListener extends BaseUseCase {
         error: message,
       });
 
-      await this.publishProgress(id, TrancodingStatus.FAILED, 0);
+      await this.publishProgress(id, TrancodingStatus.FAILED, 0).catch((publishError) =>
+        console.error("Failed to publish failed progress", publishError),
+      );
 
       // rethrow → BullMQ menandai job gagal (attempts/backoff menangani retry)
       throw error;

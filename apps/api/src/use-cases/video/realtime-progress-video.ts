@@ -18,16 +18,27 @@ export default class RealtimeProgressVideo extends BaseUseCase {
     const send = (event: ProgressEvent | string) =>
       res.write(`data: ${typeof event === 'string' ? event : JSON.stringify(event)}\n\n`);
 
+    let closed = false;
+    let unsubscribe: (() => void) | undefined;
+    let release: (() => void) | undefined;
+    res.on('close', () => {
+      closed = true;
+      unsubscribe?.();
+      release?.();
+    });
+
     // Subscribe first and buffer live updates while loading the snapshot. A snapshot
     // can overlap the buffer, but every update remains observable in order.
     let buffering = true;
     const buffered: ProgressEvent[] = [];
-    const unsubscribe = await progressHub.subscribe((event) => {
+    unsubscribe = await progressHub.subscribe((event) => {
       if (buffering) buffered.push(event);
       else send(event);
     });
+    if (closed) { unsubscribe(); return; }
     try {
       const active = await this.repositories.tools.redisRepository.hgetall(PROGRESS_ACTIVE_KEY);
+      if (closed) return;
       const updatedIds = new Set(buffered.map((event) => String(event.id)));
       for (const [id, value] of Object.entries(active)) {
         if (!updatedIds.has(id)) send(value);
@@ -39,14 +50,10 @@ export default class RealtimeProgressVideo extends BaseUseCase {
       throw error;
     }
 
-    const release = sseRegistry.add(res);
+    release = sseRegistry.add(res);
 
     // const heartbeat = setInterval(() => res.write(': heartbeat\n\n'), HEARTBEAT_MS);
 
-    res.on('close', () => {
-      // clearInterval(heartbeat);
-      unsubscribe();
-      release();
-    });
+
   }
 }

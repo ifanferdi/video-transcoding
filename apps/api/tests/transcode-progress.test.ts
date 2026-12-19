@@ -20,3 +20,19 @@ test('a Redis failure when publishing ready does not overwrite a completed video
   await expect(worker.execute({ id: 1 })).resolves.toBeUndefined();
   expect(updates.map(update => update.status)).toEqual(['processing', 'ready']);
 });
+
+test('progress publication failure does not fail transcoding or prevent ready', async () => {
+  const updates: any[] = [];
+  repositories = {
+    videoRepository: { findOne: async () => ({ sourceKey: 'video/source.mp4' }), update: async (value: any) => updates.push(value) },
+    tools: { redisRepository: { hset: async () => { throw new Error('redis unavailable'); }, publish: async () => {} } },
+  };
+  const worker = new TranscodeJobListener(null as any);
+  (worker as any).processTranscodeJob = async (_: any, progress: any) => {
+    progress('processing', 1);
+    await new Promise(resolve => setTimeout(resolve, 0));
+    return { masterPlaylistKey: 'master.m3u8', thumbnailKey: 'thumb.jpg' };
+  };
+  await expect(worker.execute({ id: 1 })).resolves.toBeUndefined();
+  expect(updates.map(update => update.status)).toEqual(['processing', 'ready']);
+});

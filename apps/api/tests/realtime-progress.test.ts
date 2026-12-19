@@ -27,6 +27,20 @@ describe('progress stream', () => {
     listener({ id: 2, status: 'failed', percent: 0 });
     expect(JSON.parse(sent[2].slice(6)).status).toBe('failed');
   });
+  test('disconnect during snapshot releases the subscriber and emits nothing', async () => {
+    let close = () => {};
+    let finish!: (value: Record<string, string>) => void;
+    readSnapshot = () => new Promise(resolve => { finish = resolve; });
+    const sent: string[] = [];
+    const response = { write: (s: string) => sent.push(s), on: (_: string, cb: () => void) => { close = cb; } };
+    const execution = new RealtimeProgressVideo(null as any).execute({ res: response as any });
+    await Promise.resolve();
+    close();
+    finish({ '1': '{"id":1}' });
+    await execution;
+    expect(sent).toEqual([]);
+    expect(unsubscribe).toHaveBeenCalledTimes(1);
+  });
   test('unsubscribes when loading the snapshot fails', async () => {
     readSnapshot = async () => { throw new Error('redis unavailable'); };
     await expect(new RealtimeProgressVideo(null as any).execute({ res: { write() {}, on() {} } as any })).rejects.toThrow('redis unavailable');
