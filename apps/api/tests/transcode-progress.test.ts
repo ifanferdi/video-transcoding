@@ -54,3 +54,14 @@ test('a terminal database failure does not mark completed transcoding as failed'
   await expect(worker.execute({ id: 1, dispatchId: 2, revision: 1 })).rejects.toThrow('db offline');
   expect(updates.map(x => x.status)).toEqual(['processing', 'ready']);
 });
+
+test('a rejected terminal write cannot report job success', async () => {
+  repositories = { videoRepository: {
+    claimDispatch: async () => 1,
+    findOne: async () => ({ sourceKey: 'video/source.mp4' }),
+    recordProgress: async () => false,
+  }, tools: { redisRepository: {} } };
+  const worker = new TranscodeJobListener(null as any);
+  (worker as any).processTranscodeJob = async () => ({ masterPlaylistKey: 'master', thumbnailKey: 'thumb' });
+  await expect(worker.execute({ id: 1, dispatchId: 2, revision: 1 })).rejects.toThrow('lease lost before completion');
+});

@@ -5,19 +5,22 @@ import BullMqRepository from '@/repositories/bullmq/bullmq-repository';
 export class TranscodeDispatcher {
   private timer?: ReturnType<typeof setInterval>;
   private running?: Promise<void>;
+  private cursor = 0;
   constructor(private readonly queue: BullMqRepository, private readonly db = prisma) {}
 
   async flush() {
     // Reconcile queued videos even after acknowledgement: Redis can lose acknowledged jobs.
-    const pending = await this.db.transcodeDispatch.findMany({ where: { OR: [{ deliveredAt: null }, { video: { status: 'queued' } }, { video: { status: 'processing' }, leaseUntil: { lt: new Date() } }] }, take: 100 });
+    const pending = await this.db.transcodeDispatch.findMany({ where: { id: { gt: this.cursor }, OR: [{ deliveredAt: null }, { video: { status: 'queued' } }, { video: { status: 'processing' } }] }, orderBy: { id: 'asc' }, take: 100 });
+    if (!pending.length) { this.cursor = 0; return; }
     for (const item of pending) {
+      this.cursor = item.id;
       try {
         await this.db.$transaction(async (tx) => {
-          const rows = await tx.$queryRaw<{ status: string }[]>`SELECT status FROM videos WHERE id = ${item.videoId} FOR UPDATE`;
+          const rows = await tx.$queryRaw<{ status: string; db_now: Date }[]>`SELECT status, now() AS db_now FROM videos WHERE id = ${item.videoId} FOR UPDATE`;
           if (!['queued', 'processing'].includes(rows[0]?.status ?? '')) return;
           const current = await tx.transcodeDispatch.findUnique({ where: { id: item.id } });
           if (!current || current.revision !== item.revision) return;
-          if (rows[0]?.status === 'processing' && (!current.leaseUntil || current.leaseUntil > new Date())) return;
+          if (rows[0]?.status === 'processing' && (!current.leaseUntil || current.leaseUntil > rows[0].db_now)) return;
           const job = await this.queue.publishJob('transcode.jobs', { id: item.videoId, dispatchId: item.id, revision: item.revision }, 0, false, false, `transcode-${item.id}-${item.revision}`);
           const state = await job.getState();
           if (state === 'failed') await job.retry();

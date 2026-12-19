@@ -31,7 +31,8 @@ export default class TranscodeJobListener extends BaseUseCase {
   async execute({ id, dispatchId, revision }: TranscodeJobMessage) {
     const attempt = await this.repositories.videoRepository.claimDispatch(id, dispatchId, revision);
     if (attempt === null) throw new Error('Transcode dispatch is not claimable; retry later');
-    const heartbeat = setInterval(() => { void this.repositories.videoRepository.renewDispatch(dispatchId, revision, attempt).catch(console.error); }, 3000);
+    let leaseLost = false;
+    const heartbeat = setInterval(() => { void this.repositories.videoRepository.renewDispatch(dispatchId, revision, attempt).then(ok => { if (!ok) leaseLost = true; }).catch(() => { leaseLost = true; }); }, 3000);
     let pendingProgress = Promise.resolve();
     let transcodeCompleted = false;
     try {
@@ -56,7 +57,7 @@ export default class TranscodeJobListener extends BaseUseCase {
           maxQuality: video.maxQuality ?? undefined,
         },
         (status, percent, thumbnailKey) => {
-          if (!Number.isInteger(percent)) return;
+          if (leaseLost || !Number.isInteger(percent)) return;
           if (
             lastProgress?.status === status &&
             lastProgress.percent === percent &&
@@ -74,13 +75,15 @@ export default class TranscodeJobListener extends BaseUseCase {
 
       await pendingProgress;
       transcodeCompleted = true;
-      await this.repositories.videoRepository.recordProgress(id, dispatchId, revision, attempt, "ready", 100, {
+      if (leaseLost) throw new Error("Transcode lease lost");
+      const recorded = await this.repositories.videoRepository.recordProgress(id, dispatchId, revision, attempt, "ready", 100, {
         id: id,
         status: VideoStatus.ready,
         hlsKey: result.masterPlaylistKey,
         thumbnailKey: result.thumbnailKey,
         error: null,
       });
+      if (!recorded) throw new Error("Transcode lease lost before completion");
 
     } catch (error) {
       await pendingProgress.catch(() => {});
