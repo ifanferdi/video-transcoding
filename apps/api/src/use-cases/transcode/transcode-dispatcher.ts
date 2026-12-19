@@ -10,8 +10,10 @@ export class TranscodeDispatcher {
 
   async flush() {
     // Reconcile queued videos even after acknowledgement: Redis can lose acknowledged jobs.
-    const pending = await this.db.transcodeDispatch.findMany({ where: { id: { gt: this.cursor }, OR: [{ deliveredAt: null }, { video: { status: 'queued' } }, { video: { status: 'processing' } }] }, orderBy: { id: 'asc' }, take: 100 });
-    if (!pending.length) { this.cursor = 0; return; }
+    const findPage = () => this.db.transcodeDispatch.findMany({ where: { id: { gt: this.cursor }, OR: [{ deliveredAt: null }, { video: { status: 'queued' } }, { video: { status: 'processing' } }] }, orderBy: { id: 'asc' }, take: 100 });
+    let pending = await findPage();
+    if (!pending.length && this.cursor) { this.cursor = 0; pending = await findPage(); }
+    if (!pending.length) return;
     for (const item of pending) {
       this.cursor = item.id;
       try {

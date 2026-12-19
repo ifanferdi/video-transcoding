@@ -24,7 +24,7 @@ test.skipIf(!process.env.DATABASE_URL?.includes('/durable_test'))('concurrent co
     expect(calls).toEqual([`transcode-${intents[0].id}-1`, `transcode-${intents[0].id}-1`]);
     await prisma.video.update({ where: { id: video.id }, data: { status: 'failed' } });
     expect(await repo.claimTranscode(video.id, 10, '360p')).toBe(true);
-    expect(await repo.claimDispatch(video.id, intents[0].id, 1)).toBe(false);
+    expect(await repo.claimDispatch(video.id, intents[0].id, 1)).toBeNull();
     let retried = false;
     const retryQueue = { publishJob: async () => ({ getState: async () => 'failed', retry: async () => { retried = true; } }) };
     await new TranscodeDispatcher(retryQueue as any).flush();
