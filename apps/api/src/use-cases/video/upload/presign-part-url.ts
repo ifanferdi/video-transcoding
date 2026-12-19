@@ -22,6 +22,10 @@ export default class PresignPartUrl extends BaseUseCase {
 
     const session = await this.getMultipartSession(uploadId);
     if (!session) throw new ErrorBadRequest('Invalid or expired uploadId.');
+    if (session.id !== id || session.key !== video.sourceKey)
+      throw new ErrorBadRequest('uploadId does not belong to this video.');
+    if (partNumbers.some((n) => n > session.totalParts))
+      throw new ErrorBadRequest('Part number exceeds upload part count.');
 
     const presignedParts = await Promise.all(
       partNumbers.map(async (partNumber) => ({
@@ -45,7 +49,7 @@ export default class PresignPartUrl extends BaseUseCase {
     const redisRepository = this.repositories.tools.redisRepository;
 
     if (redisRepository) {
-      return redisRepository.get<{ id: number; key: string }>(`multipart:${uploadId}`);
+      return redisRepository.get<{ id: number; key: string; totalParts: number }>(`multipart:${uploadId}`);
     }
 
     return null;

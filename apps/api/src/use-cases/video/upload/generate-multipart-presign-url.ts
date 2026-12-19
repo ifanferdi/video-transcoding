@@ -1,4 +1,5 @@
 import config from '@/config/storage.config';
+import { ErrorBadRequest } from '@/helpers/error.helper';
 import { VideoStatus } from '@/infrastructure/database/prisma/generated/enums';
 import BaseUseCase from '@/use-cases/_base-use-case';
 import { CreateMultipartDto, validateVideoExtension } from '@/validations/video-validation';
@@ -14,7 +15,12 @@ export default class GenerateMultipartPresignUrl extends BaseUseCase {
   }
 
   async execute(body: CreateMultipartDto) {
-    const { filename: title, fileSize, contentType } = body;
+    const { filename: title, fileSize, contentType, thumbnailTimestamp } = body;
+    const chunkSize = config.video.multipartChunkSize;
+    const totalParts = Math.ceil(fileSize / chunkSize);
+    if (!Number.isSafeInteger(totalParts) || totalParts < 1 || totalParts > 10000) {
+      throw new ErrorBadRequest('Invalid multipart part count.');
+    }
     const ext = validateVideoExtension(title);
 
     const sourceKey = `videos/source/${new Date().getFullYear()}/${randomUUID()}.${ext}`;
@@ -24,15 +30,18 @@ export default class GenerateMultipartPresignUrl extends BaseUseCase {
       contentType,
     );
 
-    // simpan uploadId → key mapping di Redis (TTL 24 jam)
+    const video = await this.repositories.videoRepository.store({
+      title,
+      sourceKey,
+      status: VideoStatus.uploading,
+      thumbnailTimestamp,
+    });
+
     await this.redisRepository.set(
       `multipart:${uploadId}`,
-      { uploadId, key: sourceKey },
+      { id: video.id, uploadId, key: sourceKey, totalParts },
       60 * 60 * 24,
     );
-
-    const chunkSize = config.video.multipartChunkSize;
-    const totalParts = Math.ceil(fileSize / chunkSize);
 
     const presignPartUrls = await Promise.all(
       Array.from(
@@ -45,12 +54,6 @@ export default class GenerateMultipartPresignUrl extends BaseUseCase {
           ),
       ),
     );
-
-    const video = await this.repositories.videoRepository.store({
-      title,
-      sourceKey,
-      status: VideoStatus.uploading,
-    });
 
     return {
       ...video,

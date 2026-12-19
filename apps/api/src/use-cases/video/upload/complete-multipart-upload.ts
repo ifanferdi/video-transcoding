@@ -1,5 +1,4 @@
 import { ErrorBadRequest, ErrorNotFound } from '@/helpers/error.helper';
-import { VideoStatus } from '@/infrastructure/database/prisma/generated/enums';
 import BaseUseCase from '@/use-cases/_base-use-case';
 import { CompleteMultipartDto } from '@/validations/video-validation';
 /**
@@ -20,33 +19,34 @@ export default class CompleteMultipartUpload extends BaseUseCase {
 
     const video = await this.repositories.videoRepository.findOne({ id });
     if (!video) throw new ErrorNotFound('Video not found.');
+    if (session.key !== video.sourceKey)
+      throw new ErrorBadRequest('uploadId does not belong to this video.');
+    const numbers = parts.map((part) => part.partNumber).sort((a, b) => a - b);
+    if (numbers.length !== session.totalParts || numbers.some((number, index) => number !== index + 1))
+      throw new ErrorBadRequest('Parts must include each upload part exactly once.');
 
-    await this.repositories.tools.storageRepository.completeMultipartUpload(
-      session.key,
-      uploadId,
-      parts,
-    );
+    // A retry after a lost completion response may find the finished object already present.
+    if (!(await this.repositories.tools.storageRepository.isExist(session.key))) {
+      await this.repositories.tools.storageRepository.completeMultipartUpload(
+        session.key,
+        uploadId,
+        parts,
+      );
+    }
 
     const isExist = await this.repositories.tools.storageRepository.isExist(session.key);
     if (!isExist) throw new ErrorBadRequest('Upload verification failed. Source object missing.');
 
-    const updatedVideo = await this.repositories.videoRepository.update({
-      id: id,
-      status: VideoStatus.uploading,
-    });
+    // Keep the session until its TTL so a lost response can be retried.
 
-    // bersihkan session Redis
-    const redisRepository = this.repositories.tools.redisRepository;
-    if (redisRepository) await redisRepository.delete(`multipart:${uploadId}`);
-
-    return { video: updatedVideo };
+    return { video };
   }
 
   private async getMultipartSession(uploadId: string) {
     const redisRepository = this.repositories.tools.redisRepository;
 
     if (redisRepository) {
-      return redisRepository.get<{ id: number; key: string }>(`multipart:${uploadId}`);
+      return redisRepository.get<{ id: number; key: string; totalParts: number }>(`multipart:${uploadId}`);
     }
 
     return null;
