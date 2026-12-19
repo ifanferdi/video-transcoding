@@ -23,6 +23,10 @@ export default class VideoRepository
       return claimed.count === 1;
     });
   }
+
+  async destroyIfStatus(id: number, status: Video['status']) {
+    return (await this.prisma.video.deleteMany({ where: { id, status } })).count === 1;
+  }
   async findAll<T = Video>(params: Partial<FindAllVideoDto>) {
     const page = params?.page || 1;
     const limit = params?.limit || 10;

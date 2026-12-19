@@ -26,7 +26,8 @@ export default class DeleteVideo extends BaseUseCase {
     // Payload minimal & JSON-safe — worker cuma butuh key, bukan seluruh row.
     const job: DeleteVideoJobMessage = { id, sourceKey: video.sourceKey };
 
-    await this.repositories.videoRepository.destroy(id);
+    if (!(await this.repositories.videoRepository.destroyIfStatus(id, video.status)))
+      throw new ErrorConflict('Video changed while deletion was being requested. Try again.');
 
     try {
       await queue.publishJob<DeleteVideoJobMessage>('delete.jobs', job);

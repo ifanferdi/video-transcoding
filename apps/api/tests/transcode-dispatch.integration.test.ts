@@ -33,6 +33,17 @@ test.skipIf(!process.env.DATABASE_URL?.includes('/durable_test'))('concurrent co
   }
 });
 
+test.skipIf(!process.env.DATABASE_URL?.includes('/durable_test'))('delete and completion cannot both claim the uploading record', async () => {
+  const video = await prisma.video.create({ data: { title: 'fixture race', sourceKey: `fixture/${crypto.randomUUID()}` } });
+  const repo = new VideoRepository();
+  try {
+    const [claimed, deleted] = await Promise.all([repo.claimTranscode(video.id, 10, '360p'), repo.destroyIfStatus(video.id, 'uploading')]);
+    expect(Number(claimed) + Number(deleted)).toBe(1);
+  } finally {
+    await prisma.video.deleteMany({ where: { id: video.id } });
+  }
+});
+
 test.skipIf(!process.env.DATABASE_URL?.includes('/durable_test') || !process.env.REDIS_URL?.endsWith('/14'))('two dispatchers publish one retained job to isolated Redis', async () => {
   const video = await prisma.video.create({ data: { title: 'fixture redis', sourceKey: `fixture/${crypto.randomUUID()}` } });
   const queue = new BullMqRepository();
@@ -45,6 +56,9 @@ test.skipIf(!process.env.DATABASE_URL?.includes('/durable_test') || !process.env
     const jobs = await queue.getQueue('transcode.jobs').getJobs(['waiting', 'active', 'delayed', 'completed', 'failed']);
     expect(jobs.filter((job) => job.id === jobId)).toHaveLength(1);
     expect((await prisma.transcodeDispatch.findUniqueOrThrow({ where: { videoId: video.id } })).deliveredAt).not.toBeNull();
+    await (await queue.getQueue('transcode.jobs').getJob(jobId))!.remove();
+    await new TranscodeDispatcher(queue).flush();
+    expect(await queue.getQueue('transcode.jobs').getJob(jobId)).toBeDefined();
   } finally {
     if (jobId) await (await queue.getQueue('transcode.jobs').getJob(jobId))?.remove();
     await queue.close();

@@ -8,14 +8,21 @@ export class TranscodeDispatcher {
   constructor(private readonly queue: BullMqRepository, private readonly db = prisma) {}
 
   async flush() {
-    const pending = await this.db.transcodeDispatch.findMany({ where: { deliveredAt: null }, take: 100 });
+    // Reconcile queued videos even after acknowledgement: Redis can lose acknowledged jobs.
+    const pending = await this.db.transcodeDispatch.findMany({ where: { OR: [{ deliveredAt: null }, { video: { status: 'queued' } }] }, take: 100 });
     for (const item of pending) {
       try {
-        const job = await this.queue.publishJob('transcode.jobs', { id: item.videoId }, 0, false, false, `transcode-${item.id}`);
-        const state = await job.getState();
-        if (state === 'failed') await job.retry();
-        if (state === 'completed') throw new Error('Completed job conflicts with pending dispatch.');
-        await this.db.transcodeDispatch.updateMany({ where: { id: item.id, revision: item.revision, deliveredAt: null }, data: { deliveredAt: new Date() } });
+        await this.db.$transaction(async (tx) => {
+          const rows = await tx.$queryRaw<{ status: string }[]>`SELECT status FROM videos WHERE id = ${item.videoId} FOR UPDATE`;
+          if (rows[0]?.status !== 'queued') return;
+          const current = await tx.transcodeDispatch.findUnique({ where: { id: item.id } });
+          if (!current || current.revision !== item.revision) return;
+          const job = await this.queue.publishJob('transcode.jobs', { id: item.videoId }, 0, false, false, `transcode-${item.id}`);
+          const state = await job.getState();
+          if (state === 'failed') await job.retry();
+          if (state === 'completed') throw new Error('Completed job conflicts with pending dispatch.');
+          await tx.transcodeDispatch.updateMany({ where: { id: item.id, revision: item.revision, deliveredAt: null }, data: { deliveredAt: new Date() } });
+        }, { timeout: 30000 });
       } catch (error) {
         console.error('Unable to dispatch transcode job; will retry', error);
       }
