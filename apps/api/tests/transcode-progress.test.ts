@@ -1,0 +1,22 @@
+import { expect, mock, test } from 'bun:test';
+
+let repositories: any;
+mock.module('@/use-cases/_base-use-case', () => ({ default: class {
+  repositories = repositories;
+}}));
+const { default: TranscodeJobListener } = await import('../src/use-cases/transcode/transcode-job-listener');
+
+test('a Redis failure when publishing ready does not overwrite a completed video as failed', async () => {
+  const updates: any[] = [];
+  repositories = {
+    videoRepository: {
+      findOne: async () => ({ sourceKey: 'video/source.mp4' }),
+      update: async (value: any) => { updates.push(value); },
+    },
+    tools: { redisRepository: { hset: async () => { throw new Error('redis unavailable'); }, publish: async () => {} } },
+  };
+  const worker = new TranscodeJobListener(null as any);
+  (worker as any).processTranscodeJob = async () => ({ masterPlaylistKey: 'master.m3u8', thumbnailKey: 'thumb.jpg' });
+  await expect(worker.execute({ id: 1 })).resolves.toBeUndefined();
+  expect(updates.map(update => update.status)).toEqual(['processing', 'ready']);
+});

@@ -72,7 +72,10 @@ export default class TranscodeJobListener extends BaseUseCase {
         error: null,
       });
 
-      await this.publishProgress(id, TrancodingStatus.READY, 100, result.thumbnailKey);
+      // Notification failures must not undo a successfully persisted result.
+      await this.publishProgress(id, TrancodingStatus.READY, 100, result.thumbnailKey).catch(
+        (error) => console.error("Failed to publish ready progress", error),
+      );
     } catch (error) {
       await pendingProgress.catch(() => {});
       const message = error instanceof Error ? error.message : String(error);
