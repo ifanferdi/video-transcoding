@@ -30,6 +30,7 @@ const PROGRESS_TTL_SECONDS = config.redis.ttlSeconds;
 export default class TranscodeJobListener extends BaseUseCase {
   async execute({ id }: TranscodeJobMessage) {
     let pendingProgress = Promise.resolve();
+    let transcodeCompleted = false;
     try {
       const video = await this.repositories.videoRepository.findOne({ id });
       if (!video) throw 'Video not found.';
@@ -68,6 +69,7 @@ export default class TranscodeJobListener extends BaseUseCase {
       );
 
       await pendingProgress;
+      transcodeCompleted = true;
       await this.repositories.videoRepository.updateTerminal({
         id: id,
         status: VideoStatus.ready,
@@ -78,6 +80,7 @@ export default class TranscodeJobListener extends BaseUseCase {
 
     } catch (error) {
       await pendingProgress.catch(() => {});
+      if (transcodeCompleted) throw error;
       const message = error instanceof Error ? error.message : String(error);
 
       await this.repositories.videoRepository.updateTerminal({

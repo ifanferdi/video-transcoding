@@ -39,12 +39,22 @@ export default class RealtimeProgressVideo extends BaseUseCase {
     try {
       const active = await this.repositories.tools.redisRepository.hgetall(PROGRESS_ACTIVE_KEY);
       if (closed) return;
-      const updatedIds = new Set(buffered.map((event) => String(event.id)));
+      const snapshotTimes = new Map<string, number>();
       for (const [id, value] of Object.entries(active)) {
-        if (!updatedIds.has(id)) send(value);
+        try {
+          const snapshot = JSON.parse(value) as ProgressEvent;
+          const timestamp = new Date(snapshot.updatedAt).getTime();
+          const newer = buffered.some(event => String(event.id) === id &&
+            (!Number.isFinite(timestamp) || new Date(event.updatedAt).getTime() >= timestamp));
+          if (!newer) { send(value); if (Number.isFinite(timestamp)) snapshotTimes.set(id, timestamp); }
+        } catch { send(value); }
       }
       buffering = false;
-      for (const event of buffered) send(event);
+      for (const event of buffered) {
+        const timestamp = new Date(event.updatedAt).getTime();
+        const snapshotTime = snapshotTimes.get(String(event.id));
+        if (snapshotTime === undefined || !Number.isFinite(timestamp) || timestamp >= snapshotTime) send(event);
+      }
     } catch (error) {
       unsubscribe();
       throw error;

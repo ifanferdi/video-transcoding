@@ -47,3 +47,13 @@ describe('progress stream', () => {
     expect(unsubscribe).toHaveBeenCalledTimes(1);
   });
 });
+
+test('newer snapshot is not replaced by an older event buffered during snapshot', async () => {
+  const sent: string[] = [];
+  readSnapshot = async () => {
+    listener({ id: 1, status: 'processing', percent: 50, updatedAt: '2026-01-01T00:00:00Z' });
+    return { '1': JSON.stringify({ id: 1, status: 'ready', percent: 100, updatedAt: '2026-01-01T00:00:01Z' }) };
+  };
+  await new RealtimeProgressVideo(null as any).execute({ res: { write: (s: string) => sent.push(s), on() {} } as any });
+  expect(sent.map(s => JSON.parse(s.slice(6))).map(event => event.status)).toEqual(['ready']);
+});

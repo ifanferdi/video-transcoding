@@ -38,3 +38,16 @@ test('progress publication failure does not fail transcoding or prevent ready', 
   await expect(worker.execute({ id: 1 })).resolves.toBeUndefined();
   expect(updates.map(update => update.status)).toEqual(['processing', 'ready']);
 });
+
+test('a terminal database failure does not mark completed transcoding as failed', async () => {
+  const updates: any[] = [];
+  repositories = { videoRepository: {
+    findOne: async () => ({ sourceKey: 'video/source.mp4' }),
+    update: async (value: any) => updates.push(value),
+    updateTerminal: async (value: any) => { updates.push(value); throw new Error('db offline'); },
+  }, tools: { redisRepository: { hset: async () => {}, publish: async () => {} } } };
+  const worker = new TranscodeJobListener(null as any);
+  (worker as any).processTranscodeJob = async () => ({ masterPlaylistKey: 'master', thumbnailKey: 'thumb' });
+  await expect(worker.execute({ id: 1 })).rejects.toThrow('db offline');
+  expect(updates.map(x => x.status)).toEqual(['processing', 'ready']);
+});
