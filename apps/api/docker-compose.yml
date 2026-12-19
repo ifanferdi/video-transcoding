@@ -57,16 +57,16 @@ services:
       retries: 10
 
   s3-init:
-    image: s
+    image: minio/mc:latest
     container_name: video-transcoding-minio-init
     depends_on:
-      minio:
+      s3:
         condition: service_healthy
     networks:
       - video-transcoding
     entrypoint: >
       /bin/sh -c "
-      mc alias set local http://minio:9000 minioadmin minioadmin &&
+      mc alias set local http://s3:9000 minioadmin minioadmin &&
       mc mb --ignore-existing local/video-transcoding &&
       mc anonymous set download local/video-transcoding &&
       echo 'MinIO bucket ready';
@@ -83,12 +83,13 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
-      minio:
-        condition: service_healthy
+      s3-init:
+        condition: service_completed_successfully
     environment:
       APP_NAME: 'Video Transcoding API'
       APP_VERSION: 1.0.0
       APP_ENV: production
+      OPERATOR_TOKEN: ${OPERATOR_TOKEN:?Set OPERATOR_TOKEN}
       APP_PORT: 8100
       APP_URL: http://localhost:8100
       DATABASE_URL: postgresql://postgres:postgres@postgres:5432/video_transcoding
@@ -99,8 +100,8 @@ services:
       S3_ACCESS: minioadmin
       S3_SECRET: minioadmin
       # Endpoint internal container (bukan localhost — diakses dari dalam network)
-      S3_ENDPOINT: http://minio:9000
-      S3_PUBLIC_ENDPOINT: http://localhost:9001
+      S3_ENDPOINT: http://s3:9000
+      S3_PUBLIC_ENDPOINT: ${S3_PUBLIC_ENDPOINT:-http://localhost:9001}
       S3_BUCKET: video-transcoding
       UPLOAD_SINGLE_MAX_SIZE: 1073741824
       UPLOAD_MULTIPART_THRESHOLD: 104857600
