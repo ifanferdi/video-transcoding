@@ -66,6 +66,8 @@ export const CompleteMultipartSchema = z.object({
     .min(1),
 });
 
+export const AbortMultipartSchema = z.object({ uploadId: StringSchema.min(1) });
+
 export const TriggerTranscodeSchema = z.object({
   uploadId: StringSchema.min(1).optional(),
 });

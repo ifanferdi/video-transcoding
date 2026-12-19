@@ -15,6 +15,7 @@ test('multipart session binds parts to the video and permits completion retries'
     videoRepository: {
       store: async (data: any) => (video = { ...data, id: 11 }),
       findOne: async ({ id }: any) => id === 11 ? video : { ...video, id, sourceKey: 'different' },
+      withLockedVideo: async (_id: number, action: any) => action(video),
     },
     tools: {
       redisRepository: { set: async (_: string, value: any) => { session = value; }, hset: async () => {}, hdel: async () => {}, get: async () => session },

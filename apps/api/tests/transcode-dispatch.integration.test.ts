@@ -58,6 +58,26 @@ test.skipIf(!process.env.DATABASE_URL?.includes('/durable_test'))('failed cleanu
   }
 });
 
+test.skipIf(!process.env.DATABASE_URL?.includes('/durable_test'))('multipart completion lock prevents abort cleanup from running concurrently', async () => {
+  const video = await prisma.video.create({ data: { title: 'fixture lock', sourceKey: `fixture/${crypto.randomUUID()}` } });
+  const repo = new VideoRepository();
+  let release!: () => void;
+  let entered!: () => void;
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  const locked = new Promise<void>((resolve) => { entered = resolve; });
+  let cleanupStarted = false;
+  try {
+    const completing = repo.withLockedVideo(video.id, async () => { entered(); await gate; });
+    await locked;
+    const aborting = repo.destroyAfterCleanup(video.id, async () => { cleanupStarted = true; });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(cleanupStarted).toBe(false);
+    release();
+    await Promise.all([completing, aborting]);
+    expect(cleanupStarted).toBe(true);
+  } finally { release(); await prisma.video.deleteMany({ where: { id: video.id } }); }
+});
+
 test.skipIf(!process.env.DATABASE_URL?.includes('/durable_test') || !process.env.REDIS_URL?.endsWith('/14'))('two dispatchers publish one retained job to isolated Redis', async () => {
   const video = await prisma.video.create({ data: { title: 'fixture redis', sourceKey: `fixture/${crypto.randomUUID()}` } });
   const queue = new BullMqRepository();

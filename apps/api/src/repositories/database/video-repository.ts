@@ -49,8 +49,20 @@ export default class VideoRepository
     }, { timeout: 120000 });
   }
 
+  async withLockedVideo<T>(id: number, action: (video: Video) => Promise<T>): Promise<T | null> {
+    return this.prisma.$transaction(async (tx) => {
+      const rows = await tx.$queryRaw<{ id: number }[]>`SELECT id FROM videos WHERE id = ${id} FOR UPDATE`;
+      if (!rows.length) return null;
+      return action(await tx.video.findUniqueOrThrow({ where: { id } }));
+    }, { timeout: 120000 });
+  }
+
   findTranscodeDispatch(id: number) {
     return this.prisma.transcodeDispatch.findUnique({ where: { videoId: id } });
+  }
+
+  findBySourceKey(sourceKey: string) {
+    return this.prisma.video.findFirst({ where: { sourceKey } });
   }
   async findAll<T = Video>(params: Partial<FindAllVideoDto>) {
     const page = params?.page || 1;

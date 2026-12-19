@@ -17,6 +17,7 @@ import FindByIdVideo from './use-cases/video/find-by-id-video';
 import RealtimeProgressVideo from './use-cases/video/realtime-progress-video';
 import CompleteMultipartUpload from './use-cases/video/upload/complete-multipart-upload';
 import CompleteUpload from './use-cases/video/upload/complete-upload';
+import AbortMultipartUpload from './use-cases/video/upload/abort-multipart-upload';
 import GenerateMultipartPresignUrl from './use-cases/video/upload/generate-multipart-presign-url';
 import GeneratePresignUrl from './use-cases/video/upload/generate-presign-url';
 import PresignPartUrl from './use-cases/video/upload/presign-part-url';
@@ -31,12 +32,14 @@ export default async function bootstrap(app: Express) {
   worker.listenDeleteQueue();
   const dispatcher = new TranscodeDispatcher(bullMqRepository);
   dispatcher.start();
+  const cleanupTimer = setInterval(() => void useCases.videoUseCase.abortMultipartUpload.cleanupExpired(), 60 * 60 * 1000);
 
   express(app, controllers, useCases, bullMqRepository);
 
   // Graceful shutdown: tutup koneksi SSE, subscriber Redis, worker/queue
   return async () => {
     await dispatcher.stop();
+    clearInterval(cleanupTimer);
     sseRegistry.closeAll();
     await progressHub.close();
     await bullMqRepository.close();
@@ -55,6 +58,7 @@ async function setupUseCases(): Promise<UseCases> {
       presignPartUrl: new PresignPartUrl(redisClient),
       completeMultipartUpload: new CompleteMultipartUpload(redisClient),
       completeUpload: new CompleteUpload(redisClient),
+      abortMultipartUpload: new AbortMultipartUpload(redisClient),
       realtimeProgressVideo: new RealtimeProgressVideo(redisClient),
       deleteVideo: new DeleteVideo(redisClient),
     },
