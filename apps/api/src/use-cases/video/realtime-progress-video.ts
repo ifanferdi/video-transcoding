@@ -39,21 +39,25 @@ export default class RealtimeProgressVideo extends BaseUseCase {
     try {
       const active = await this.repositories.tools.redisRepository.hgetall(PROGRESS_ACTIVE_KEY);
       if (closed) return;
-      const snapshotTimes = new Map<string, number>();
+      const compare = (a: ProgressEvent, b: ProgressEvent) => {
+        if (a.dispatchId !== undefined && a.revision !== undefined && a.sequence !== undefined &&
+            b.dispatchId !== undefined && b.revision !== undefined && b.sequence !== undefined) {
+          return a.dispatchId - b.dispatchId || a.revision - b.revision || a.sequence - b.sequence;
+        }
+        return new Date(a.updatedAt).getTime() - new Date(b.updatedAt).getTime();
+      };
+      const snapshotEvents = new Map<string, ProgressEvent>();
       for (const [id, value] of Object.entries(active)) {
         try {
           const snapshot = JSON.parse(value) as ProgressEvent;
-          const timestamp = new Date(snapshot.updatedAt).getTime();
-          const newer = buffered.some(event => String(event.id) === id &&
-            (!Number.isFinite(timestamp) || new Date(event.updatedAt).getTime() >= timestamp));
-          if (!newer) { send(value); if (Number.isFinite(timestamp)) snapshotTimes.set(id, timestamp); }
+          const newer = buffered.some(event => String(event.id) === id && compare(event, snapshot) >= 0);
+          if (!newer) { send(value); snapshotEvents.set(id, snapshot); }
         } catch { send(value); }
       }
       buffering = false;
       for (const event of buffered) {
-        const timestamp = new Date(event.updatedAt).getTime();
-        const snapshotTime = snapshotTimes.get(String(event.id));
-        if (snapshotTime === undefined || !Number.isFinite(timestamp) || timestamp >= snapshotTime) send(event);
+        const snapshot = snapshotEvents.get(String(event.id));
+        if (!snapshot || !(compare(event, snapshot) < 0)) send(event);
       }
     } catch (error) {
       unsubscribe();

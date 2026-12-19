@@ -26,6 +26,14 @@ test.skipIf(!process.env.DATABASE_URL?.includes('/sse_generation_test'))('old ge
     await store.publishProgressFenced(config.redis.progressActiveKey, config.redis.progressChannelPrefix, video.id, dispatch.id, 2, 999999, newer, 60);
     await store.publishProgressFenced(config.redis.progressActiveKey, config.redis.progressChannelPrefix, video.id, dispatch.id, 1, 9999999, older, 60);
     expect(JSON.parse((await redis.hget(config.redis.progressActiveKey, String(video.id)))!).status).toBe('ready');
+    await redis.hdel(config.redis.progressActiveKey, String(video.id));
+    await redis.hdel(`${config.redis.progressActiveKey}:sequence`, String(video.id));
+    expect(await repo.recordProgress(video.id, dispatch.id, 2, 'ready', 100, { id: video.id, status: 'ready' })).toBe(true);
+    const dispatcher = new TerminalProgressDispatcher(new RedisRepository(redis));
+    await dispatcher.flush();
+    await redis.hdel(config.redis.progressActiveKey, String(video.id));
+    await dispatcher.reconcile();
+    expect(JSON.parse((await redis.hget(config.redis.progressActiveKey, String(video.id)))!).status).toBe('ready');
   } finally {
     await prisma.terminalProgressOutbox.deleteMany({ where: { videoId: video.id } });
     await prisma.video.delete({ where: { id: video.id } });

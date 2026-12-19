@@ -46,7 +46,8 @@ export default class RedisRepository {
       if old then
         local d, r, s = string.match(old, '^(%d+):(%d+):(%d+)$')
         d=tonumber(d); r=tonumber(r); s=tonumber(s)
-        if d > generation or (d == generation and (r > revision or (r == revision and s >= seq))) then return 0 end
+        if d > generation or (d == generation and (r > revision or (r == revision and s > seq))) then return 0 end
+        if d == generation and r == revision and s == seq and redis.call('HEXISTS', KEYS[1], ARGV[1]) == 1 then return 0 end
       end
       redis.call('HSET', KEYS[2], ARGV[1], ARGV[2] .. ':' .. ARGV[3] .. ':' .. ARGV[4])
       redis.call('HSET', KEYS[1], ARGV[1], ARGV[5])
