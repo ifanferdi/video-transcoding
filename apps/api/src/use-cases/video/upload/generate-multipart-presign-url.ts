@@ -30,6 +30,7 @@ export default class GenerateMultipartPresignUrl extends BaseUseCase {
     // becomes unavailable before the upload ID can be recorded. A cleanup
     // worker can enumerate storage uploads for that exact key.
     const expiresAt = Date.now() + 24 * 60 * 60 * 1000;
+    await this.repositories.videoRepository.putMultipartCleanup({ key: sourceKey, expiresAt: new Date(expiresAt) });
     await this.redisRepository.hset('multipart:cleanup', sourceKey, { key: sourceKey, expiresAt });
 
     const uploadId = await this.repositories.tools.storageRepository.createMultipartUpload(
@@ -40,6 +41,7 @@ export default class GenerateMultipartPresignUrl extends BaseUseCase {
     let video: Video | undefined;
     try {
     await this.redisRepository.hset('multipart:cleanup', sourceKey, { key: sourceKey, uploadId, expiresAt });
+    await this.repositories.videoRepository.putMultipartCleanup({ key: sourceKey, uploadId, expiresAt: new Date(expiresAt) });
     video = await this.repositories.videoRepository.store({
       title,
       sourceKey,
@@ -48,6 +50,7 @@ export default class GenerateMultipartPresignUrl extends BaseUseCase {
     });
 
     await this.redisRepository.hset('multipart:cleanup', sourceKey, { id: video!.id, key: sourceKey, uploadId, expiresAt });
+    await this.repositories.videoRepository.putMultipartCleanup({ key: sourceKey, videoId: video!.id, uploadId, expiresAt: new Date(expiresAt) });
     await this.redisRepository.set(
       `multipart:${uploadId}`,
       { id: video!.id, uploadId, key: sourceKey, totalParts },
@@ -85,6 +88,7 @@ export default class GenerateMultipartPresignUrl extends BaseUseCase {
         await this.redisRepository.delete(`multipart:${uploadId}`);
         if (video) await this.repositories.videoRepository.destroy(video.id);
         await this.redisRepository.hdel('multipart:cleanup', sourceKey);
+        await this.repositories.videoRepository.removeMultipartCleanup(sourceKey);
       } catch (cleanupError) {
         console.error('Multipart initialization cleanup failed', { uploadId, sourceKey, cleanupError });
       }

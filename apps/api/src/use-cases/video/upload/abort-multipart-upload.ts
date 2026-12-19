@@ -1,16 +1,13 @@
 import { ErrorBadRequest, ErrorConflict } from '@/helpers/error.helper';
 import BaseUseCase from '@/use-cases/_base-use-case';
 
-type CleanupEntry = { id?: number; key: string; uploadId?: string; expiresAt: number };
-
 export default class AbortMultipartUpload extends BaseUseCase {
   async cleanupExpired(now = Date.now()) {
     const redis = this.repositories.tools.redisRepository;
-    const entries = await redis.hgetall('multipart:cleanup');
-    for (const value of Object.values(entries)) {
+    const entries = await this.repositories.videoRepository.listMultipartCleanup();
+    for (const entry of entries) {
       try {
-        const entry = JSON.parse(value) as CleanupEntry;
-        if (entry.expiresAt > now) continue;
+        if (entry.expiresAt.getTime() > now) continue;
         const storage = this.repositories.tools.storageRepository;
         const video = await this.repositories.videoRepository.findBySourceKey(entry.key);
         const cleanup = async () => {
@@ -33,6 +30,7 @@ export default class AbortMultipartUpload extends BaseUseCase {
         }
         if (entry.uploadId) await redis.delete(`multipart:${entry.uploadId}`);
         await redis.hdel('multipart:cleanup', entry.key);
+        await this.repositories.videoRepository.removeMultipartCleanup(entry.key);
       } catch (error) {
         console.error('Multipart cleanup failed; retained for retry', error);
       }
@@ -41,10 +39,13 @@ export default class AbortMultipartUpload extends BaseUseCase {
 
   async execute(id: number, uploadId: string) {
     const redis = this.repositories.tools.redisRepository;
-    const entries = await redis.hgetall('multipart:cleanup');
-    const entry = Object.values(entries).map((value) => JSON.parse(value) as CleanupEntry)
-      .find((value) => value.id === id && value.uploadId === uploadId);
-    if (!entry) throw new ErrorBadRequest('Invalid upload session.');
+    const entries = await this.repositories.videoRepository.listMultipartCleanup();
+    const entry = entries.find((value) => value.videoId === id && value.uploadId === uploadId);
+    if (!entry) {
+      const aborted = await redis.get<{ id: number }>(`multipart:aborted:${uploadId}`);
+      if (aborted?.id === id) return { id, aborted: true, alreadyAborted: true };
+      throw new ErrorBadRequest('Invalid upload session.');
+    }
     const deleted = await this.repositories.videoRepository.destroyAfterCleanup(id, async (video) => {
       if (video.status !== 'uploading' || video.sourceKey !== entry.key)
         throw new ErrorConflict('The upload can no longer be aborted.');
@@ -53,8 +54,10 @@ export default class AbortMultipartUpload extends BaseUseCase {
       try { await storage.abortMultipartUpload(entry.key, uploadId); }
       catch (error) { if ((error as { name?: string }).name !== 'NoSuchUpload') throw error; }
     });
+    await redis.set(`multipart:aborted:${uploadId}`, { id }, 24 * 60 * 60);
     await redis.delete(`multipart:${uploadId}`);
     await redis.hdel('multipart:cleanup', entry.key);
+    await this.repositories.videoRepository.removeMultipartCleanup(entry.key);
     return { id, aborted: true, alreadyAborted: !deleted };
   }
 }

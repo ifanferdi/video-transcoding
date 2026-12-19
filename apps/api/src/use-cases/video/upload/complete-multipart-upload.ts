@@ -53,6 +53,7 @@ export default class CompleteMultipartUpload extends BaseUseCase {
     if (!isExist) throw new ErrorBadRequest('Upload verification failed. Source object missing.');
 
     await this.repositories.tools.redisRepository.hdel('multipart:cleanup', session.key);
+    await this.repositories.videoRepository.removeMultipartCleanup(session.key);
 
     // Keep the session until its TTL so a lost response can be retried.
 

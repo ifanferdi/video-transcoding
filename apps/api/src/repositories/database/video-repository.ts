@@ -64,6 +64,13 @@ export default class VideoRepository
   findBySourceKey(sourceKey: string) {
     return this.prisma.video.findFirst({ where: { sourceKey } });
   }
+
+  putMultipartCleanup(data: { key: string; videoId?: number; uploadId?: string; expiresAt: Date }) {
+    return this.prisma.multipartCleanup.upsert({ where: { key: data.key }, create: data, update: data });
+  }
+  listMultipartCleanup() { return this.prisma.multipartCleanup.findMany(); }
+  findMultipartCleanup(key: string) { return this.prisma.multipartCleanup.findUnique({ where: { key } }); }
+  removeMultipartCleanup(key: string) { return this.prisma.multipartCleanup.deleteMany({ where: { key } }); }
   async findAll<T = Video>(params: Partial<FindAllVideoDto>) {
     const page = params?.page || 1;
     const limit = params?.limit || 10;

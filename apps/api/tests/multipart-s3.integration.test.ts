@@ -24,6 +24,7 @@ test.skipIf(!process.env.DATABASE_URL?.includes('/durable_test') || !process.env
     otherUpload = await storage.createMultipartUpload(other, 'video/mp4');
     const video = await prisma.video.create({ data: { title: 'fixture multipart', sourceKey: first } });
     await redis.hset('multipart:cleanup', first, { id: video.id, key: first, uploadId, expiresAt: Date.now() + 10000 });
+    await repo.putMultipartCleanup({ key: first, videoId: video.id, uploadId, expiresAt: new Date(Date.now() + 10000) });
     await expect(useCase.execute(video.id, uploadId)).resolves.toMatchObject({ aborted: true });
     expect(await storage.listMultipartUploadIds(first)).toEqual([]);
     expect(await storage.listMultipartUploadIds(other)).toEqual([otherUpload]);
@@ -31,6 +32,8 @@ test.skipIf(!process.env.DATABASE_URL?.includes('/durable_test') || !process.env
     const expiredId = await storage.createMultipartUpload(first, 'video/mp4');
     const expired = await prisma.video.create({ data: { title: 'fixture expired', sourceKey: first } });
     await redis.hset('multipart:cleanup', first, { id: expired.id, key: first, expiresAt: 1 });
+    await repo.putMultipartCleanup({ key: first, videoId: expired.id, expiresAt: new Date(1) });
+    await redis.hdel('multipart:cleanup', first); // Redis loses its index; PostgreSQL still owns the cleanup intent.
     await useCase.cleanupExpired();
     expect(await storage.listMultipartUploadIds(first)).not.toContain(expiredId);
     expect(await prisma.video.findUnique({ where: { id: expired.id } })).toBeNull();
@@ -38,6 +41,7 @@ test.skipIf(!process.env.DATABASE_URL?.includes('/durable_test') || !process.env
   } finally {
     if (otherUpload) await storage.abortMultipartUpload(other, otherUpload);
     await redis.hdel('multipart:cleanup', first);
+    await repo.removeMultipartCleanup(first);
     await prisma.video.deleteMany({ where: { sourceKey: first } });
     redisClient.close();
     await client.send(new DeleteBucketCommand({ Bucket: bucket }));

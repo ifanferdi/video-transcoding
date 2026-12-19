@@ -16,9 +16,10 @@ test('multipart session binds parts to the video and permits completion retries'
       store: async (data: any) => (video = { ...data, id: 11 }),
       findOne: async ({ id }: any) => id === 11 ? video : { ...video, id, sourceKey: 'different' },
       withLockedVideo: async (_id: number, action: any) => action(video),
+      putMultipartCleanup: async () => {}, removeMultipartCleanup: async () => {}, findMultipartCleanup: async () => completed ? null : {},
     },
     tools: {
-      redisRepository: { set: async (_: string, value: any) => { session = value; }, hset: async () => {}, hdel: async () => {}, get: async () => session },
+      redisRepository: { set: async (_: string, value: any) => { session = value; }, hset: async () => {}, hdel: async () => {}, get: async () => session, hgetall: async () => completed ? {} : { [session.key]: '{}' } },
       storageRepository: {
         createMultipartUpload: async () => 'upload-1',
         presignPartUrl: async (_: string, __: string, n: number) => `https://storage.test/${n}`,
@@ -47,6 +48,7 @@ test('multipart session binds parts to the video and permits completion retries'
     expect((await post('/11/parts', { uploadId: 'upload-1', partNumbers: [2] })).status).toBe(400);
     const parts = { uploadId: 'upload-1', parts: [{ partNumber: 1, etag: 'etag' }] };
     expect((await post('/11/complete', parts)).status).toBe(200);
+    expect((await post('/11/parts', { uploadId: 'upload-1', partNumbers: [1] })).status).toBe(400);
     expect((await post('/11/complete', parts)).status).toBe(200);
     expect(completions).toBe(1);
   } finally { server.close(); }
@@ -55,7 +57,7 @@ test('multipart session binds parts to the video and permits completion retries'
 test('failed initialization aborts the multipart upload and removes its record', async () => {
   const calls: string[] = [];
   const repositories = {
-    videoRepository: { store: async (data: any) => ({ ...data, id: 11 }), destroy: async () => { calls.push('destroy'); } },
+    videoRepository: { store: async (data: any) => ({ ...data, id: 11 }), destroy: async () => { calls.push('destroy'); }, putMultipartCleanup: async () => {}, removeMultipartCleanup: async () => {} },
     tools: {
       redisRepository: { set: async () => {}, hset: async () => {}, hdel: async () => {}, delete: async () => { calls.push('delete-session'); } },
       storageRepository: {
@@ -81,7 +83,7 @@ test('failed abort keeps cleanup metadata and video after init failure', async (
   const entries = new Map<string, any>();
   let destroyed = false;
   const repositories = {
-    videoRepository: { store: async (data: any) => ({ ...data, id: 11 }), destroy: async () => { destroyed = true; } },
+    videoRepository: { store: async (data: any) => ({ ...data, id: 11 }), destroy: async () => { destroyed = true; }, putMultipartCleanup: async () => {}, removeMultipartCleanup: async () => {} },
     tools: {
       redisRepository: {
         set: async () => {}, delete: async () => {},
