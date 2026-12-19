@@ -28,5 +28,10 @@ export const dashboardAuth: RequestHandler = (req, res, next) => {
     res.status(401).json({ error: 'Unauthorized' });
     return;
   }
+  if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method)) {
+    res.set('Allow', 'GET, HEAD, OPTIONS');
+    res.sendStatus(405);
+    return;
+  }
   next();
 };

@@ -70,6 +70,7 @@ services:
       /bin/sh -c "
       mc alias set local http://s3:9000 minioadmin minioadmin &&
       mc mb --ignore-existing local/$$S3_BUCKET &&
+      mc anonymous set none local/$$S3_BUCKET &&
       mc anonymous set download local/$$S3_BUCKET/videos/output &&
       echo 'MinIO bucket ready';
       "

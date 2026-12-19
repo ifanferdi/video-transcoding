@@ -21,6 +21,7 @@ test('dashboard and API require separate internal credentials', async () => {
       expect((await fetch(url + path, { headers: { authorization: auth } })).status).toBe(200);
     }
     expect((await fetch(url, { headers: { authorization: 'Basic ' + btoa('operator:wrong') } })).status).toBe(401);
+    expect((await fetch(url + '/api/queues/transcode.jobs/clean', { method: 'POST', headers: { authorization: 'Basic ' + btoa('operator:dashboard-test-password') } })).status).toBe(405);
     delete process.env.DASHBOARD_PASSWORD;
     expect((await fetch(url, { headers: { authorization: 'Basic ' + btoa('operator:dashboard-test-password') } })).status).toBe(401);
   } finally { server.close(); delete process.env.DASHBOARD_USER; delete process.env.DASHBOARD_PASSWORD; }
