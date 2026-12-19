@@ -65,3 +65,34 @@ test('a rejected terminal write cannot report job success', async () => {
   (worker as any).processTranscodeJob = async () => ({ masterPlaylistKey: 'master', thumbnailKey: 'thumb' });
   await expect(worker.execute({ id: 1, dispatchId: 2, revision: 1 })).rejects.toThrow('lease lost before completion');
 });
+
+test('waits for pending heartbeat before committing ready and cleans only stale output', async () => {
+  const originalInterval = globalThis.setInterval;
+  const originalClear = globalThis.clearInterval;
+  let tick!: () => void;
+  let resolveHeartbeat!: (ok: boolean) => void;
+  let resolveTranscode!: (result: any) => void;
+  const updates: string[] = [], cleaned: string[] = [];
+  globalThis.setInterval = ((fn: () => void) => { tick = fn; return 1 as any; }) as any;
+  globalThis.clearInterval = (() => {}) as any;
+  repositories = { videoRepository: {
+    claimDispatch: async () => 1,
+    renewDispatch: () => new Promise<boolean>(resolve => { resolveHeartbeat = resolve; }),
+    findOne: async () => ({ sourceKey: 'videos/source/2026/fixture.mp4' }),
+    recordProgress: async (_id: number, _dispatch: number, _revision: number, _attempt: number, status: string) => { updates.push(status); return true; },
+  }, tools: { storageRepository: { deletePrefix: async (prefix: string) => cleaned.push(prefix) }, redisRepository: {} } };
+  try {
+    const worker = new TranscodeJobListener(null as any);
+    (worker as any).processTranscodeJob = () => new Promise(resolve => { resolveTranscode = resolve; });
+    const execution = worker.execute({ id: 1, dispatchId: 2, revision: 1 });
+    await Promise.resolve(); await Promise.resolve();
+    tick();
+    resolveTranscode({ masterPlaylistKey: 'master', thumbnailKey: 'thumb' });
+    await Promise.resolve();
+    expect(updates).toEqual([]);
+    resolveHeartbeat(false);
+    await expect(execution).rejects.toThrow('lease lost');
+    expect(updates).toEqual([]);
+    expect(cleaned).toHaveLength(1);
+  } finally { globalThis.setInterval = originalInterval; globalThis.clearInterval = originalClear; }
+});
