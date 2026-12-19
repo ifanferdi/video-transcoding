@@ -64,11 +64,13 @@ services:
         condition: service_healthy
     networks:
       - video-transcoding
+    environment:
+      S3_BUCKET: ${S3_BUCKET:-video-transcoding}
     entrypoint: >
       /bin/sh -c "
       mc alias set local http://s3:9000 minioadmin minioadmin &&
-      mc mb --ignore-existing local/video-transcoding &&
-      mc anonymous set download local/video-transcoding &&
+      mc mb --ignore-existing local/$$S3_BUCKET &&
+      mc anonymous set download local/$$S3_BUCKET &&
       echo 'MinIO bucket ready';
       "
 
@@ -102,7 +104,7 @@ services:
       # Endpoint internal container (bukan localhost — diakses dari dalam network)
       S3_ENDPOINT: http://s3:9000
       S3_PUBLIC_ENDPOINT: ${S3_PUBLIC_ENDPOINT:-http://localhost:9001}
-      S3_BUCKET: video-transcoding
+      S3_BUCKET: ${S3_BUCKET:-video-transcoding}
       UPLOAD_SINGLE_MAX_SIZE: 1073741824
       UPLOAD_MULTIPART_THRESHOLD: 104857600
       UPLOAD_MULTIPART_CHUNK_SIZE: 10485760
