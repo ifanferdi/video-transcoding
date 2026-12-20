@@ -86,13 +86,22 @@ export default class TranscodeJobListener extends BaseUseCase {
       await heartbeatPending;
       transcodeCompleted = true;
       if (leaseLost) throw new Error("Transcode lease lost");
-      const recorded = await this.repositories.videoRepository.recordProgress(id, dispatchId, revision, attempt, "ready", 100, {
+      let recorded: boolean;
+      try {
+        recorded = await this.repositories.videoRepository.recordProgress(id, dispatchId, revision, attempt, "ready", 100, {
         id: id,
         status: VideoStatus.ready,
         hlsKey: result.masterPlaylistKey,
         thumbnailKey: result.thumbnailKey,
         error: null,
-      });
+        });
+      } catch (error) {
+        // The database may have committed even when the client lost its response.
+        // Only accept a read-back that identifies this attempt's exact output.
+        const current = await this.repositories.videoRepository.findOne({ id }).catch(() => null);
+        if (current?.status !== VideoStatus.ready || current.hlsKey !== result.masterPlaylistKey || current.thumbnailKey !== result.thumbnailKey) throw error;
+        recorded = true;
+      }
       if (!recorded) { leaseLost = true; throw new Error("Transcode lease lost before completion"); }
       readyCommitted = true;
 
