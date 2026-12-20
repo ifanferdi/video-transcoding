@@ -55,6 +55,25 @@ test('a terminal database failure does not mark completed transcoding as failed'
   expect(updates.map(x => x.status)).toEqual(['processing', 'ready']);
 });
 
+test('a lost response after the ready transaction commits is treated as success', async () => {
+  let committed = false;
+  repositories = { videoRepository: {
+    claimDispatch: async () => 1,
+    findOne: async () => committed ? { status: 'ready', hlsKey: 'master', thumbnailKey: 'thumb' } : { sourceKey: 'video/source.mp4' },
+    recordProgress: async () => { committed = true; throw new Error('connection lost after commit'); },
+  }, tools: { redisRepository: {}, storageRepository: { deletePrefix: async () => { throw new Error('must not delete'); } } } };
+  const worker = new TranscodeJobListener(null as any);
+  (worker as any).processTranscodeJob = async () => ({ masterPlaylistKey: 'master', thumbnailKey: 'thumb' });
+  await expect(worker.execute({ id: 1, dispatchId: 2, revision: 1 })).resolves.toBeUndefined();
+});
+
+test('redelivery of an already committed dispatch completes without retranscoding', async () => {
+  repositories = { videoRepository: { claimDispatch: async () => 0 }, tools: {} };
+  const worker = new TranscodeJobListener(null as any);
+  (worker as any).processTranscodeJob = async () => { throw new Error('must not transcode'); };
+  await expect(worker.execute({ id: 1, dispatchId: 2, revision: 1 })).resolves.toBeUndefined();
+});
+
 test('a rejected terminal write cannot report job success', async () => {
   repositories = { videoRepository: {
     claimDispatch: async () => 1,

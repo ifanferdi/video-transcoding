@@ -30,6 +30,7 @@ const PROGRESS_TTL_SECONDS = config.redis.ttlSeconds;
 export default class TranscodeJobListener extends BaseUseCase {
   async execute({ id, dispatchId, revision }: TranscodeJobMessage) {
     const attempt = await this.repositories.videoRepository.claimDispatch(id, dispatchId, revision);
+    if (attempt === 0) return;
     if (attempt === null) throw new Error('Transcode dispatch is not claimable; retry later');
     let leaseLost = false;
     let attemptOutputPrefix: string | undefined;
@@ -86,13 +87,22 @@ export default class TranscodeJobListener extends BaseUseCase {
       await heartbeatPending;
       transcodeCompleted = true;
       if (leaseLost) throw new Error("Transcode lease lost");
-      const recorded = await this.repositories.videoRepository.recordProgress(id, dispatchId, revision, attempt, "ready", 100, {
+      let recorded: boolean;
+      try {
+        recorded = await this.repositories.videoRepository.recordProgress(id, dispatchId, revision, attempt, "ready", 100, {
         id: id,
         status: VideoStatus.ready,
         hlsKey: result.masterPlaylistKey,
         thumbnailKey: result.thumbnailKey,
         error: null,
-      });
+        });
+      } catch (error) {
+        // The database may have committed even when the client lost its response.
+        // Only accept a read-back that identifies this attempt's exact output.
+        const current = await this.repositories.videoRepository.findOne({ id }).catch(() => null);
+        if (current?.status !== VideoStatus.ready || current.hlsKey !== result.masterPlaylistKey || current.thumbnailKey !== result.thumbnailKey) throw error;
+        recorded = true;
+      }
       if (!recorded) { leaseLost = true; throw new Error("Transcode lease lost before completion"); }
       readyCommitted = true;
 

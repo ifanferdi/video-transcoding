@@ -22,6 +22,9 @@ export default class VideoRepository
       const dispatch = await tx.transcodeDispatch.findUnique({ where: { id: dispatchId } });
       if (!dispatch || dispatch.videoId !== id || dispatch.revision !== revision || dispatch.attempt !== attempt || !dispatch.leaseUntil || dispatch.leaseUntil <= db_now) return false;
       const video = data ? await tx.video.update({ where: { id }, data }) : await tx.video.findUniqueOrThrow({ where: { id } });
+      if (status === 'ready' && data?.status === 'ready') {
+        await tx.transcodeDispatch.update({ where: { id: dispatchId }, data: { completedRevision: revision, completedAttempt: attempt } });
+      }
       await tx.terminalProgressOutbox.create({ data: { videoId: id, dispatchId, revision, attempt, status, percent, videoUpdatedAt: video.updatedAt } });
       return true;
     });
@@ -46,6 +49,11 @@ export default class VideoRepository
       const dispatch = await tx.transcodeDispatch.findUnique({ where: { id: dispatchId } });
       const video = await tx.video.findUnique({ where: { id: videoId } });
       if (!dispatch || dispatch.videoId !== videoId || dispatch.revision !== revision || !video) return null;
+      // Zero means this exact dispatch attempt already committed ready. This
+      // allows BullMQ redelivery after a lost database response to complete.
+      if (video.status === 'ready') {
+        return dispatch.completedRevision === revision && dispatch.completedAttempt === dispatch.attempt ? 0 : null;
+      }
       if (!['queued', 'failed'].includes(video.status) && !(video.status === 'processing' && dispatch.leaseUntil && dispatch.leaseUntil <= db_now)) return null;
       const claim = await tx.transcodeDispatch.update({ where: { id: dispatchId }, data: { attempt: { increment: 1 }, leaseUntil: new Date(db_now.getTime() + 10000) } });
       await tx.video.update({ where: { id: videoId }, data: { status: 'processing' } });

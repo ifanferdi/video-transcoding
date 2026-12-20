@@ -61,6 +61,8 @@ model TranscodeDispatch {
   videoId     Int      @unique
   revision    Int      @default(1)
   attempt     Int      @default(0)
+  completedRevision Int?
+  completedAttempt Int?
   leaseUntil DateTime? @db.Timestamptz
   deliveredAt DateTime? @db.Timestamptz
   video       Video    @relation(fields: [videoId], references: [id], onDelete: Cascade)
