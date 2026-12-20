@@ -22,5 +22,9 @@ test('write authorization rejects missing and wrong credentials before handler',
     delete process.env.OPERATOR_TOKEN_PREVIOUS;
     expect((await fetch(url, { method: 'POST', headers: { Authorization: 'Bearer old-secret' } })).status).toBe(401);
     expect(calls).toBe(2);
-  } finally { server.close(); delete process.env.OPERATOR_TOKEN; }
+    process.env.OPERATOR_TOKEN_PREVIOUS = 'old-secret';
+    delete process.env.OPERATOR_TOKEN;
+    expect((await fetch(url, { method: 'POST', headers: { Authorization: 'Bearer old-secret' } })).status).toBe(401);
+    expect(calls).toBe(2);
+  } finally { server.close(); delete process.env.OPERATOR_TOKEN; delete process.env.OPERATOR_TOKEN_PREVIOUS; }
 });
