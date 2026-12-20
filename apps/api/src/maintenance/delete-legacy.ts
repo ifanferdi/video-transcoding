@@ -14,10 +14,13 @@ if (!Number.isSafeInteger(id) || id <= 0) throw new Error('Usage: bun src/mainte
 const bull = new BullMqRepository();
 try {
   const queue = bull.getQueue('transcode.jobs');
+  const deleteQueue = bull.getQueue('delete.jobs');
   await requireQuiescence(queue, acknowledged);
+  await requireQuiescence(deleteQueue, acknowledged);
   const repo = new VideoRepository();
   const deleted = await repo.destroyAfterCleanup(id, async video => {
     await requireQuiescence(queue, acknowledged);
+    await requireQuiescence(deleteQueue, acknowledged);
     if (video.status !== 'failed' || await repo.findTranscodeDispatch(id)) throw new Error('Only failed legacy videos without a dispatch are eligible.');
     await deleteVideoObjects(new S3StorageRepository(), { id, sourceKey: video.sourceKey });
   });
