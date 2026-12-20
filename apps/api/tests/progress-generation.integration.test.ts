@@ -34,6 +34,8 @@ test.skipIf(!process.env.DATABASE_URL?.includes('/sse_generation_test'))('old ge
     await redis.hdel(config.redis.progressActiveKey, String(video.id));
     await redis.hdel(`${config.redis.progressActiveKey}:sequence`, String(video.id));
     expect(await repo.recordProgress(video.id, dispatch.id, 2, 1, 'ready', 100, { id: video.id, status: 'ready' })).toBe(true);
+    expect(await repo.claimDispatch(video.id, dispatch.id, 2)).toBe(0);
+    expect(await repo.claimDispatch(video.id, dispatch.id, 1)).toBeNull();
     const dispatcher = new TerminalProgressDispatcher(new RedisRepository(redis));
     await dispatcher.flush();
     await redis.hdel(config.redis.progressActiveKey, String(video.id));

@@ -67,6 +67,13 @@ test('a lost response after the ready transaction commits is treated as success'
   await expect(worker.execute({ id: 1, dispatchId: 2, revision: 1 })).resolves.toBeUndefined();
 });
 
+test('redelivery of an already committed dispatch completes without retranscoding', async () => {
+  repositories = { videoRepository: { claimDispatch: async () => 0 }, tools: {} };
+  const worker = new TranscodeJobListener(null as any);
+  (worker as any).processTranscodeJob = async () => { throw new Error('must not transcode'); };
+  await expect(worker.execute({ id: 1, dispatchId: 2, revision: 1 })).resolves.toBeUndefined();
+});
+
 test('a rejected terminal write cannot report job success', async () => {
   repositories = { videoRepository: {
     claimDispatch: async () => 1,
