@@ -6,12 +6,16 @@ export class TerminalProgressDispatcher {
   private timer?: ReturnType<typeof setInterval>;
   private running?: Promise<void>;
   private reconcileCursor = 0;
+  private flushCursor = 0;
   private lastPrune = 0;
   constructor(private readonly redis: RedisRepository, private readonly db = prisma) {}
 
   async flush() {
-    const pending = await this.db.terminalProgressOutbox.findMany({ where: { deliveredAt: null }, orderBy: { id: 'asc' }, take: 100 });
+    const page = () => this.db.terminalProgressOutbox.findMany({ where: { deliveredAt: null, id: { gt: this.flushCursor } }, orderBy: { id: 'asc' }, take: 100 });
+    let pending = await page();
+    if (!pending.length && this.flushCursor) { this.flushCursor = 0; pending = await page(); }
     for (const item of pending) {
+      this.flushCursor = item.id;
       try {
         const [video, dispatch] = await Promise.all([
           this.db.video.findUnique({ where: { id: item.videoId } }),
