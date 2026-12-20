@@ -13,3 +13,11 @@ After deployment, verify that an unauthenticated request to both `/admin/queues`
 Back up the database and inspect its schema before deployment. A new empty database can use `bunx prisma migrate deploy`. A database created previously with `prisma db push` has tables but may have no Prisma migration history: do not run deploy blindly. Confirm that its `videos` table is compatible with the initial migration and has integer IDs, then baseline only the initial migration with `bunx prisma migrate resolve --applied 20260920191159_init` and run `bunx prisma migrate deploy`. This does not mark later migrations as applied. Test the procedure against a restored copy first.
 
 The alignment migration preserves existing integer IDs and sequences. If the legacy table has text IDs containing UUIDs or other nonnumeric values, it stops instead of remapping or deleting records. Such databases require a separately planned data migration that preserves all references; do not mark the alignment migration applied as a workaround.
+# Offline recovery of failed legacy videos
+
+Legacy jobs have no fencing token. For each affected deployment, schedule a maintenance window and stop **all** API instances, dispatchers, legacy and current workers, producers and automated restarts. Ensure no other system can add or retry jobs during the entire operation. Back up the database and storage first.
+
+Drain or remove every job from `transcode.jobs`, including retained failed and completed jobs, using the operator's queue maintenance tooling. The command below refuses to run while any active, waiting, paused, delayed, prioritized, waiting-children, failed or completed jobs remain. Do not replay archived legacy jobs afterwards. Queue inspection cannot prove that a disconnected old process will not return: maintaining the shutdown and preventing restarts is an essential operator responsibility.
+
+From `apps/api`, with the correct environment configured, run `bun src/maintenance/delete-legacy.ts <video-id> --all-producers-and-workers-stopped`. Only a failed video without a dispatch is eligible. Storage cleanup precedes deletion of the database row; if cleanup fails or the process stops, keep the maintenance window in force and retry. Once complete, deploy only fenced workers before restoring producers. Never run this command against a live system.
+
