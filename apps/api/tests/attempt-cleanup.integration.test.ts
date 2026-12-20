@@ -14,3 +14,18 @@ import { DeferredAttemptCleanup } from '@/use-cases/delete/deferred-attempt-clea
   await cleanup.run();
   expect(deleted).toEqual(['out/stale/']);
 });
+
+(process.env.ATTEMPT_CLEANUP_TEST === '1' ? test : test.skip)('failed storage is retried and concurrent reconcilers do not overlap', async () => {
+  const prefix = `out/failure-${Date.now()}`;
+  await prisma.$executeRaw`INSERT INTO attempt_cleanup_intents (prefix, "videoId", "dispatchId", revision, attempt) VALUES (${prefix}, 999999, 999999, 1, 1)`;
+  let calls = 0;
+  let reject = true;
+  const storage = {deletePrefix: async (key: string) => { if (key !== `${prefix}/`) return 0; calls++; await Bun.sleep(30); if (reject) throw new Error('fixture storage unavailable'); return 1; }} as any;
+  await Promise.all([new DeferredAttemptCleanup(storage).run(), new DeferredAttemptCleanup(storage).run()]);
+  expect(calls).toBe(1);
+  reject = false;
+  await new DeferredAttemptCleanup(storage).run();
+  expect(calls).toBe(2);
+  const [{checks}] = await prisma.$queryRaw<{checks: number}[]>`SELECT checks FROM attempt_cleanup_intents WHERE prefix = ${prefix}`;
+  expect(checks).toBe(1);
+});

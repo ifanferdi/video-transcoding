@@ -18,6 +18,10 @@ export class DeferredAttemptCleanup {
       for (const intent of intents) {
       try {
         await prisma.$transaction(async tx => {
+          const [{locked}] = await tx.$queryRaw<{locked: boolean}[]>`SELECT pg_try_advisory_xact_lock(hashtextextended(${intent.prefix}, 0)) AS locked`;
+          if (!locked) return;
+          const due = await tx.$queryRaw<{prefix: string}[]>`SELECT prefix FROM attempt_cleanup_intents WHERE prefix = ${intent.prefix} AND "nextCheckAt" <= clock_timestamp()`;
+          if (!due.length) return;
           await tx.$queryRaw`SELECT id FROM videos WHERE id = ${intent.videoId} FOR UPDATE`;
           const video = await tx.video.findUnique({where: {id: intent.videoId}});
           if (video?.hlsKey?.startsWith(`${intent.prefix}/`) || video?.thumbnailKey?.startsWith(`${intent.prefix}/`)) {

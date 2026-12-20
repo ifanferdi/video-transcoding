@@ -42,7 +42,14 @@ export default async function bootstrap(app: Express) {
   dispatcher.start();
   const cleanupTimer = setInterval(() => void runMultipartCleanup(() => useCases.videoUseCase.abortMultipartUpload.cleanupExpired()), 60 * 60 * 1000);
   const attemptCleanup = new DeferredAttemptCleanup();
-  const attemptTimer = setInterval(() => void attemptCleanup.run().catch(error => console.error('Attempt cleanup failed', error)), 60 * 60 * 1000);
+  let attemptCleanupPending: Promise<void> | undefined;
+  const runAttemptCleanup = () => {
+    if (!attemptCleanupPending) attemptCleanupPending = attemptCleanup.run()
+      .catch(error => console.error('Attempt cleanup failed', error))
+      .finally(() => { attemptCleanupPending = undefined; });
+  };
+  const attemptTimer = setInterval(runAttemptCleanup, 60 * 60 * 1000);
+  runAttemptCleanup();
   const deferredCleanup = new DeferredVideoCleanup();
   const deferredTimer = setInterval(() => void deferredCleanup.run().catch((error) => console.error('Deferred cleanup failed', error)), 60 * 60 * 1000);
   void deferredCleanup.run().catch((error) => console.error('Deferred cleanup failed', error));
@@ -57,6 +64,7 @@ export default async function bootstrap(app: Express) {
     clearInterval(cleanupTimer);
     clearInterval(deferredTimer);
     clearInterval(attemptTimer);
+    await attemptCleanupPending;
     sseRegistry.closeAll();
     await progressHub.close();
     await bullMqRepository.close();
