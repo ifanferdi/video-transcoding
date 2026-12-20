@@ -1,4 +1,5 @@
 import { Repository } from '@/domain/repositories/database.interface';
+import { sourceKeyToOutputPrefix } from '@/helpers/common.helper';
 import { Prisma, Video } from '@/infrastructure/database/prisma/generated/client';
 import { BatchPayload } from '@/infrastructure/database/prisma/generated/internal/prismaNamespace';
 import DatabaseBaseRepository from '@/repositories/database/_database-base-repository';
@@ -48,6 +49,8 @@ export default class VideoRepository
       if (!['queued', 'failed'].includes(video.status) && !(video.status === 'processing' && dispatch.leaseUntil && dispatch.leaseUntil <= db_now)) return null;
       const claim = await tx.transcodeDispatch.update({ where: { id: dispatchId }, data: { attempt: { increment: 1 }, leaseUntil: new Date(db_now.getTime() + 10000) } });
       await tx.video.update({ where: { id: videoId }, data: { status: 'processing' } });
+      const prefix = `${sourceKeyToOutputPrefix(video.sourceKey)}/generation-${dispatchId}-${revision}-${claim.attempt}`;
+      await tx.$executeRaw`INSERT INTO attempt_cleanup_intents (prefix, "videoId", "dispatchId", revision, attempt) VALUES (${prefix}, ${videoId}, ${dispatchId}, ${revision}, ${claim.attempt}) ON CONFLICT (prefix) DO NOTHING`;
       return claim.attempt;
     });
   }
