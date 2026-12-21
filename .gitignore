@@ -1,6 +1,6 @@
 .idea
 .vscode
-.DS_Store
+*.DS_Store
 .codebase-memory
 .scratch/migration-archive-20261221/previous-migrations/migration_lock.toml
 .scratch/migration-archive-20261221/previous-migrations/20260921023820_migrations/migration.sql
@@ -14,3 +14,8 @@
 .scratch/migration-archive-20261221/previous-migrations/20260925094640_migrations/migration.sql
 .scratch/migration-archive-20261221/previous-migrations/20261023162234_add_video_duration_max_quality/migration.sql
 .scratch/multipart-audit/draft.md
+.next
+
+# deployment env (pakai file .example sebagai template)
+.env.api
+.env.app

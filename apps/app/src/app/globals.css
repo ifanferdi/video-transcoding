@@ -1,0 +1,76 @@
+@import "tailwindcss";
+
+@theme {
+  --color-background: #f7f8fa;
+  --color-foreground: #171b24;
+  --color-surface: #ffffff;
+  --color-surface-hover: #eef1f5;
+  --color-border: #dee3ea;
+  --color-muted: #596273;
+  --color-accent: #2457d6;
+  --color-accent-hover: #1c46b0;
+  --color-status-uploading: #946000;
+  --color-status-queued: #946000;
+  --color-status-processing: #2457d6;
+  --color-status-finishing: #167347;
+  --color-status-ready: #167347;
+  --color-status-failed: #bd303b;
+  --color-status-failed-text: #b42332;
+  --font-sans: var(--font-inter), ui-sans-serif, system-ui, sans-serif;
+}
+
+:root {
+  color-scheme: light;
+}
+body {
+  background-color: var(--color-background);
+  color: var(--color-foreground);
+}
+button,
+input,
+select {
+  font: inherit;
+}
+button,
+a,
+input,
+select,
+[role="slider"] {
+  -webkit-tap-highlight-color: transparent;
+}
+:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 4px;
+}
+::selection {
+  background-color: #dce7ff;
+  color: var(--color-foreground);
+}
+dialog[open] {
+  max-height: calc(100dvh - 3rem);
+  overflow-y: auto;
+}
+body:has(dialog[open]) {
+  overflow: hidden;
+}
+@media (max-width: 639px) {
+  dialog[open] {
+    width: 100%;
+    max-width: 100%;
+    height: 100dvh;
+    max-height: 100dvh;
+    margin: 0;
+    border: 0;
+    border-radius: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
