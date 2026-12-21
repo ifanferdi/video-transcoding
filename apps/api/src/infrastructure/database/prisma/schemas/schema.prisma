@@ -40,22 +40,6 @@ model Video {
   @@map("videos")
 }
 
-model TerminalProgressOutbox {
-  id          Int      @id @default(autoincrement())
-  videoId     Int
-  dispatchId  Int
-  revision    Int
-  attempt     Int @default(0)
-  percent     Int
-  status      String
-  videoUpdatedAt DateTime @db.Timestamptz
-  createdAt   DateTime @default(now()) @db.Timestamptz
-  deliveredAt DateTime? @db.Timestamptz
-
-  @@index([deliveredAt, id])
-  @@map("terminal_progress_outbox")
-}
-
 model TranscodeDispatch {
   id          Int      @id @default(autoincrement())
   videoId     Int      @unique

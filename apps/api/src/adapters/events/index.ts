@@ -1,23 +1,13 @@
 import { UseCases } from '@/domain/use-cases/use-case.interface';
-import BullMqRepository from '@/repositories/bullmq/bullmq-repository';
 
 export default class QueueWorker {
-  constructor(
-    protected readonly useCases: UseCases,
-    protected readonly bullMqRepository: BullMqRepository,
-  ) {}
+  constructor(protected readonly useCases: UseCases) {}
 
-  listenTranscodingQueue() {
-    this.bullMqRepository.subscribeJob(
-      'transcode.jobs',
-      async ({ data }) => await this.useCases.transcodeUseCase.transcodeJobListener.execute(data),
-    );
+  transcode(data: Parameters<UseCases['transcodeUseCase']['transcodeJobListener']['execute']>[0]) {
+    return this.useCases.transcodeUseCase.transcodeJobListener.execute(data);
   }
 
-  listenDeleteQueue() {
-    this.bullMqRepository.subscribeJob(
-      'delete.jobs',
-      async ({ data }) => await this.useCases.deleteUseCase.deleteVideoJobListener.execute(data),
-    );
+  deleteVideo(data: Parameters<UseCases['deleteUseCase']['deleteVideoJobListener']['execute']>[0]) {
+    return this.useCases.deleteUseCase.deleteVideoJobListener.execute(data);
   }
 }

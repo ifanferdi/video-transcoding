@@ -21,11 +21,14 @@ export default class VideoRepository
       const [{ db_now }] = await tx.$queryRaw<{ db_now: Date }[]>`SELECT clock_timestamp() AS db_now`;
       const dispatch = await tx.transcodeDispatch.findUnique({ where: { id: dispatchId } });
       if (!dispatch || dispatch.videoId !== id || dispatch.revision !== revision || dispatch.attempt !== attempt || !dispatch.leaseUntil || dispatch.leaseUntil <= db_now) return false;
-      const video = data ? await tx.video.update({ where: { id }, data }) : await tx.video.findUniqueOrThrow({ where: { id } });
-      if (status === 'ready' && data?.status === 'ready') {
-        await tx.transcodeDispatch.update({ where: { id: dispatchId }, data: { completedRevision: revision, completedAttempt: attempt } });
+      if (data) await tx.video.update({ where: { id }, data });
+      if ((status === 'ready' && data?.status === 'ready') || (status === 'failed' && data?.status === 'failed')) {
+        await tx.transcodeDispatch.update({ where: { id: dispatchId }, data: {
+          leaseUntil: null,
+          deliveredAt: dispatch.deliveredAt ?? db_now,
+          ...(status === 'ready' ? { completedRevision: revision, completedAttempt: attempt } : {}),
+        } });
       }
-      await tx.terminalProgressOutbox.create({ data: { videoId: id, dispatchId, revision, attempt, status, percent, videoUpdatedAt: video.updatedAt } });
       return true;
     });
   }
@@ -36,7 +39,7 @@ export default class VideoRepository
         where: { id, status: { in: ['uploading', 'failed'] } },
         data: { status: 'queued', duration, maxQuality, error: null },
       });
-      if (claimed.count) await tx.transcodeDispatch.upsert({ where: { videoId: id }, create: { videoId: id }, update: { deliveredAt: null, revision: { increment: 1 } } });
+      if (claimed.count) await tx.transcodeDispatch.upsert({ where: { videoId: id }, create: { videoId: id }, update: { deliveredAt: null, leaseUntil: null, revision: { increment: 1 } } });
       return claimed.count === 1;
     });
   }

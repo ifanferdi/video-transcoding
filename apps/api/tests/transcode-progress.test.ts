@@ -6,6 +6,19 @@ mock.module('@/use-cases/_base-use-case', () => ({ default: class {
 }}));
 const { default: TranscodeJobListener } = await import('../src/use-cases/transcode/transcode-job-listener');
 
+test('ready is committed before the best-effort Redis event', async () => {
+  const calls: string[] = [];
+  repositories = { videoRepository: {
+    claimDispatch: async () => 1,
+    findOne: async () => ({ sourceKey: 'video/source.mp4' }),
+    recordProgress: async (_id: number, _dispatch: number, _revision: number, _attempt: number, status: string) => { calls.push(`commit:${status}`); return true; },
+  }, tools: { redisRepository: { hset: async (_key: string, _id: string, message: string) => { calls.push(`publish:${JSON.parse(message).status}`); }, publish: async () => {} } } };
+  const worker = new TranscodeJobListener(null as any);
+  (worker as any).processTranscodeJob = async () => ({ masterPlaylistKey: 'master', thumbnailKey: 'thumb' });
+  await worker.execute({ id: 1, dispatchId: 2, revision: 1 });
+  expect(calls).toEqual(['commit:ready', 'publish:ready']);
+});
+
 test('a Redis failure when publishing ready does not overwrite a completed video as failed', async () => {
   const updates: any[] = [];
   repositories = {

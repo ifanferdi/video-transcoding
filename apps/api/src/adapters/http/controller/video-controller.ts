@@ -1,8 +1,9 @@
 import BaseController from '@/adapters/http/controller/_base-controller';
+import sseRegistry from '@/infrastructure/sse/sse-registry';
 import { BaseFindById } from '@/validations/base-validation';
 import {
-  CompleteMultipartSchema,
   AbortMultipartSchema,
+  CompleteMultipartSchema,
   CreateMultipartSchema,
   FindAllVideoSchema,
   FindByIdVideoSchema,
@@ -94,6 +95,21 @@ export default class VideoController extends BaseController {
     res.setHeader('X-Accel-Buffering', 'no');
     res.flushHeaders();
 
-    await this.useCases.videoUseCase.realtimeProgressVideo.execute({ res });
+    let closed = false;
+    let release: (() => void) | undefined;
+    res.on('close', () => {
+      closed = true;
+      release?.();
+    });
+
+    await this.useCases.videoUseCase.realtimeProgressVideo.execute({
+      send: (event) =>
+        res.write(`data: ${typeof event === 'string' ? event : JSON.stringify(event)}\n\n`),
+      onClose: (callback) => {
+        res.on('close', callback);
+      },
+    });
+
+    if (!closed) release = sseRegistry.add(res);
   });
 }
