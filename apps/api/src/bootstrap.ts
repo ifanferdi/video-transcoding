@@ -9,6 +9,7 @@ import RedisConnection from '@/infrastructure/redis/redis-connection';
 import sseRegistry from '@/infrastructure/sse/sse-registry';
 import BullMqRepository from '@/repositories/bullmq/bullmq-repository';
 import DeferredCleanupRepository from '@/repositories/database/deferred-cleanup-repository';
+import PrismaProgressOutboxRepository from '@/repositories/database/progress-outbox-repository';
 import PrismaTranscodeDispatchRepository from '@/repositories/database/transcode-dispatch-repository';
 import VideoRepository from '@/repositories/database/video-repository';
 import S3StorageRepository from '@/repositories/filesystem/s3-storage-repository';
@@ -17,6 +18,7 @@ import { Express } from 'express';
 import { DeferredAttemptCleanup } from './use-cases/delete/deferred-attempt-cleanup';
 import { DeferredVideoCleanup } from './use-cases/delete/deferred-video-cleanup';
 import DeleteVideoJobListener from './use-cases/delete/delete-video-job-listener';
+import { ProgressOutboxDispatcher } from './use-cases/transcode/progress-outbox-dispatcher';
 import { TranscodeDispatcher } from './use-cases/transcode/transcode-dispatcher';
 import TranscodeJobListener from './use-cases/transcode/transcode-job-listener';
 import DeleteVideo from './use-cases/video/delete-video';
@@ -55,6 +57,11 @@ export default async function bootstrap(app: Express) {
     new PrismaTranscodeDispatchRepository(),
   );
   dispatcher.start();
+  const progressDispatcher = new ProgressOutboxDispatcher(
+    repositories.tools.redisRepository,
+    new PrismaProgressOutboxRepository(),
+  );
+  progressDispatcher.start();
 
   const cleanupTimer = setInterval(
     () =>
@@ -104,6 +111,10 @@ export default async function bootstrap(app: Express) {
     sseRegistry.closeAll();
     await progressHub.close();
     await bullMqRepository.close();
+    await progressDispatcher.stop();
+    await progressDispatcher
+      .flush()
+      .catch((error) => console.error('Unable to flush progress outbox', error));
   };
 }
 

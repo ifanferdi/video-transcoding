@@ -20,19 +20,19 @@ enum VideoStatus {
 // -----------------------------------------------------------------------------
 
 model Video {
-  id                 Int         @id @default(autoincrement())
-  title              String      @db.VarChar(255)
-  status             VideoStatus @default(uploading)
-  sourceKey          String      @db.VarChar(500)
-  hlsKey             String?     @db.VarChar(500)
-  thumbnailKey       String?     @db.VarChar(500)
+  id                 Int                @id @default(autoincrement())
+  title              String             @db.VarChar(255)
+  status             VideoStatus        @default(uploading)
+  sourceKey          String             @db.VarChar(500)
+  hlsKey             String?            @db.VarChar(500)
+  thumbnailKey       String?            @db.VarChar(500)
   fileSize           BigInt?
   duration           Int? // detik
-  maxQuality         String?     @db.VarChar(20) // nama rendition tertinggi, mis. "1080p"
-  thumbnailTimestamp Int?        @default(10)
-  error              String?     @db.Text
-  createdAt          DateTime    @default(now()) @db.Timestamptz
-  updatedAt          DateTime    @updatedAt @db.Timestamptz
+  maxQuality         String?            @db.VarChar(20) // nama rendition tertinggi, mis. "1080p"
+  thumbnailTimestamp Int?               @default(10)
+  error              String?            @db.Text
+  createdAt          DateTime           @default(now()) @db.Timestamptz
+  updatedAt          DateTime           @updatedAt @db.Timestamptz
   transcodeDispatch  TranscodeDispatch?
 
   @@index([status], map: "videos_status_index")
@@ -40,16 +40,33 @@ model Video {
   @@map("videos")
 }
 
+model TerminalProgressOutbox {
+  id             Int       @id @default(autoincrement())
+  videoId        Int
+  dispatchId     Int
+  revision       Int
+  attempt        Int       @default(0)
+  percent        Int
+  status         String
+  videoUpdatedAt DateTime  @db.Timestamptz
+  createdAt      DateTime  @default(now()) @db.Timestamptz
+  deliveredAt    DateTime? @db.Timestamptz
+
+  @@index([deliveredAt, id])
+  @@index([videoId, id])
+  @@map("terminal_progress_outbox")
+}
+
 model TranscodeDispatch {
-  id          Int      @id @default(autoincrement())
-  videoId     Int      @unique
-  revision    Int      @default(1)
-  attempt     Int      @default(0)
+  id                Int       @id @default(autoincrement())
+  videoId           Int       @unique
+  revision          Int       @default(1)
+  attempt           Int       @default(0)
   completedRevision Int?
-  completedAttempt Int?
-  leaseUntil DateTime? @db.Timestamptz
-  deliveredAt DateTime? @db.Timestamptz
-  video       Video    @relation(fields: [videoId], references: [id], onDelete: Cascade)
+  completedAttempt  Int?
+  leaseUntil        DateTime? @db.Timestamptz
+  deliveredAt       DateTime? @db.Timestamptz
+  video             Video     @relation(fields: [videoId], references: [id], onDelete: Cascade)
 
   @@map("transcode_dispatches")
 }
@@ -67,10 +84,10 @@ model MultipartCleanup {
 }
 
 model PendingVideoCleanup {
-  sourceKey String @id @db.VarChar(500)
-  createdAt DateTime @default(now()) @db.Timestamptz
+  sourceKey   String   @id @db.VarChar(500)
+  createdAt   DateTime @default(now()) @db.Timestamptz
   nextCheckAt DateTime @default(now()) @db.Timestamptz
-  checks Int @default(0)
+  checks      Int      @default(0)
 
   @@index([nextCheckAt])
   @@map("pending_video_cleanup")

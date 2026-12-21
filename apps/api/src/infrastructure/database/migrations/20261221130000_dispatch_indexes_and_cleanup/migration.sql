@@ -24,5 +24,3 @@ CREATE INDEX IF NOT EXISTS "transcode_dispatches_leaseUntil_id_idx"
 CREATE INDEX IF NOT EXISTS "videos_queued_id_idx"
   ON "videos" (id) WHERE status = 'queued';
 
--- Progress is now published directly to Redis on a best-effort basis.
-DROP TABLE IF EXISTS "terminal_progress_outbox";
