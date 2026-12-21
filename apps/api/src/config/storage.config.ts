@@ -24,7 +24,7 @@ export default {
     // endpoint publik — dipakai saat menandatangani URL agar bisa diakses client dari luar
     // (di Docker: internal `http://minio:9000`, publik `http://localhost:9000`)
     publicEndpoint:
-      validatePublicStorageOrigin(process.env.APP_ENV, process.env.S3_PUBLIC_ENDPOINT) || process.env.S3_ENDPOINT || 'http://localhost:9000',
+      validatePublicStorageOrigin(process.env.APP_ENV, process.env.S3_PUBLIC_ENDPOINT, process.env.NODE_ENV) || process.env.S3_ENDPOINT || 'http://localhost:9000',
     forcePathStyle: true,
     bucket: process.env.S3_BUCKET || 'videos',
   },

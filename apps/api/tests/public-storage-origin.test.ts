@@ -8,4 +8,9 @@ test('production requires an explicit public HTTPS storage origin', () => {
   expect(validatePublicStorageOrigin('production', 'https://media.example.com')).toBe('https://media.example.com');
   expect(validatePublicStorageOrigin('development', undefined)).toBeUndefined();
   expect(validatePublicStorageOrigin('development', 'http://localhost:9000')).toBe('http://localhost:9000');
+  for (const value of ['https://10.0.0.1', 'https://192.168.1.1', 'https://169.254.1.1', 'https://172.16.0.1', 'https://[fc00::1]', 'https://[fe80::1]']) {
+    expect(() => validatePublicStorageOrigin(undefined, value, 'production')).toThrow();
+  }
+  expect(() => validatePublicStorageOrigin(undefined, undefined, 'production')).toThrow();
+  expect(validatePublicStorageOrigin(undefined, 'https://media.example.com', 'production')).toBe('https://media.example.com');
 });
