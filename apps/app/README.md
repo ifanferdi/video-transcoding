@@ -39,3 +39,9 @@ Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/bui
 Write access requires `UPLOAD_SECRET` and a shared Redis service with an Upstash-compatible REST API. Set `OPERATOR_SESSION_REDIS_REST_URL` and `OPERATOR_SESSION_REDIS_REST_TOKEN` on every app instance, pointing to the same database. The REST endpoint must use HTTPS in production. `UPLOAD_KEY_TTL` sets the session lifetime in seconds (default 3600).
 
 There is one operator session for this deployment: unlocking in any browser revokes the previous session. Lock revokes the current token across instances. Session checks fail closed if Redis is unavailable; existing browser controls recheck periodically and on focus. A write already authorized before a lock can still finish. The app must use a dedicated Redis database or isolate its key from other deployments; Redis persistence and availability determine session continuity. Backend endpoints must also enforce their own write protection.
+
+Set `OPERATOR_TOKEN` on the app server to the same value as the backend. It is separate from `UPLOAD_SECRET` and must not use a `NEXT_PUBLIC_` prefix or be placed in browser code. The app forwards it only for authenticated writes. Keep the app's `UPLOAD_MULTIPART_THRESHOLD`, `UPLOAD_MULTIPART_MAX_SIZE`, and `UPLOAD_SINGLE_MAX_SIZE` aligned with the backend; their defaults are 100 MiB, 1 GiB, and 500 MiB respectively.
+
+For direct uploads and playback, configure the backend's `S3_PUBLIC_ENDPOINT` to an origin reachable by the browser. An HTTPS app requires an HTTPS storage endpoint. Allow the app origin in storage CORS and expose the `ETag` response header for multipart uploads.
+
+The optional backend queue dashboard uses separate `DASHBOARD_USER` and `DASHBOARD_PASSWORD` Basic credentials and is read-only. Expose it only over HTTPS and restrict access to a trusted internal network.

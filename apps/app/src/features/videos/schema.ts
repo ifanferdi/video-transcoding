@@ -1,4 +1,3 @@
-import { UPLOAD_SINGLE_MAX_SIZE } from "@/config/config";
 import { z } from "zod";
 
 export const ACCEPTED_CONTENT_TYPES = [
@@ -11,7 +10,7 @@ export const ACCEPTED_CONTENT_TYPES = [
 export const uploadSchema = z.object({
   filename: z.string().trim().min(1).max(255),
   contentType: z.enum(ACCEPTED_CONTENT_TYPES),
-  fileSize: z.number().int().positive().max(UPLOAD_SINGLE_MAX_SIZE),
+  fileSize: z.number().int().positive(),
   thumbnailTimestamp: z.number().int().min(0).default(0),
 });
 

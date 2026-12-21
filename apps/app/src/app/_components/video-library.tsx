@@ -43,6 +43,7 @@ export function VideoLibrary({ initialData, initialUnlocked }: VideoLibraryProps
   const [unlockOpen, setUnlockOpen] = useState(false);
   const [playing, setPlaying] = useState<Video | null>(null);
   const [deleting, setDeleting] = useState<Video | null>(null);
+  const [pendingCleanup, setPendingCleanup] = useState<Video[]>([]);
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState("all");
   const [lockError, setLockError] = useState<string | null>(null);
@@ -163,6 +164,14 @@ export function VideoLibrary({ initialData, initialUnlocked }: VideoLibraryProps
         </div>
       </header>
       {lockError && <p role="alert" className="mt-3 text-sm text-status-failed-text">{lockError}</p>}
+      {pendingCleanup.map((video) => (
+        <div key={video.id} role="status" className="mt-3 flex items-start justify-between gap-3 rounded-lg border border-border p-3 text-sm">
+          <p className="break-words">Video “{video.title}” dihapus dari koleksi. Pembersihan berkas masih dijadwalkan.</p>
+          <Button type="button" variant="ghost" onClick={() => setPendingCleanup((items) => items.filter((item) => item.id !== video.id))}>
+            Tutup
+          </Button>
+        </div>
+      ))}
 
       <section className="mt-8" aria-labelledby="library-title">
         <div className="flex flex-wrap items-end justify-between gap-4">
@@ -272,7 +281,10 @@ export function VideoLibrary({ initialData, initialUnlocked }: VideoLibraryProps
         <DeleteVideoDialog
           video={deleting}
           onClose={() => setDeleting(null)}
-          onDeleted={refetchList}
+          onDeleted={(cleanupScheduled) => {
+            if (cleanupScheduled) setPendingCleanup((items) => [...items, deleting]);
+            void refetchList();
+          }}
         />
       )}
 

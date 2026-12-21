@@ -10,7 +10,7 @@ import { useState } from "react";
 interface DeleteVideoDialogProps {
   video: Video;
   onClose: () => void;
-  onDeleted: () => void;
+  onDeleted: (pendingCleanup: boolean) => void;
 }
 
 export function DeleteVideoDialog({ video, onClose, onDeleted }: DeleteVideoDialogProps) {
@@ -21,8 +21,13 @@ export function DeleteVideoDialog({ video, onClose, onDeleted }: DeleteVideoDial
     setDeleting(true);
     setError(null);
     try {
-      await deleteVideoAction(video.id);
-      onDeleted();
+      const result = await deleteVideoAction(video.id);
+      if (!result.ok) {
+        setError(result.message);
+        setDeleting(false);
+        return;
+      }
+      onDeleted(result.pendingCleanup);
       onClose();
     } catch (err) {
       setError(getApiErrorMessage(err));

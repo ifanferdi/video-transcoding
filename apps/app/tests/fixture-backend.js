@@ -33,6 +33,34 @@ export function startFixtureBackend() {
           data: [...videos.values()],
           meta: { page: 1, limit: 20, total: videos.size, totalPages: 1 },
         });
+      if (url.pathname.startsWith("/api/v1/videos") && req.method !== "GET" &&
+          req.headers.get("authorization") !== "Bearer fixture-operator-token")
+        return Response.json({ error: "Unauthorized" }, { status: 401 });
+      if (url.pathname === "/api/v1/videos/multipart" && req.method === "POST") {
+        const input = await req.json();
+        const id = nextId++;
+        const video = { id, title: input.filename, status: "uploading" };
+        videos.set(id, video);
+        return Response.json({ ...video, upload: {
+          uploadId: `upload-${id}`, chunkSize: 2, totalParts: 2,
+          presignPartUrls: [`${url.origin}/storage/${id}/1`, `${url.origin}/storage/${id}/2`],
+        } });
+      }
+      const multipart = url.pathname.match(/^\/api\/v1\/videos\/(\d+)\/multipart\/(parts\/presign|complete|abort)$/);
+      if (multipart && req.method === "POST") {
+        const id = Number(multipart[1]);
+        const body = await req.json();
+        if (multipart[2] === "parts/presign")
+          return Response.json({ parts: body.partNumbers.map((partNumber) => ({
+            partNumber, presignUrl: `${url.origin}/storage/${id}/${partNumber}`,
+          })) });
+        if (multipart[2] === "abort") videos.delete(id);
+        return Response.json({ ok: true });
+      }
+      if (/^\/storage\/\d+\/\d+$/.test(url.pathname) && req.method === "PUT") {
+        await req.arrayBuffer();
+        return new Response(null, { headers: { ETag: '"part-etag"' } });
+      }
       if (url.pathname === "/api/v1/videos/presign" && req.method === "POST") {
         const input = await req.json();
         const id = nextId++;
@@ -63,6 +91,8 @@ export function startFixtureBackend() {
           return Response.json(video);
         }
         if (req.method === "DELETE" && !match[2]) {
+          if (videos.get(id).status === "processing")
+            return Response.json({ error: "Video is processing." }, { status: 409 });
           videos.delete(id);
           return Response.json({ id, message: "deleted" });
         }

@@ -95,22 +95,75 @@ export async function listVideosAction(params: ListParams) {
 export async function presignUploadAction(input: PresignInput) {
   await requireSession();
   try {
-    return api.presignUpload(input);
+    return await api.presignUpload(input);
   } catch (err) {
-    throw err;
+    throw new Error(api.getApiErrorMessage(err));
   }
+}
+
+export async function createMultipartAction(input: PresignInput) {
+  await requireSession();
+  try {
+    return await api.createMultipart(input);
+  } catch (err) {
+    throw new Error(api.getApiErrorMessage(err));
+  }
+}
+
+export async function presignPartsAction(id: number, uploadId: string, partNumbers: number[]) {
+  await requireSession();
+  try {
+    return await api.presignParts(id, uploadId, partNumbers);
+  } catch (err) {
+    throw new Error(api.getApiErrorMessage(err));
+  }
+}
+
+export async function completeMultipartAction(id: number, uploadId: string, parts: api.UploadedPart[]) {
+  await requireSession();
+  try {
+    await api.completeMultipart(id, uploadId, parts);
+  } catch (err) {
+    throw new Error(api.getApiErrorMessage(err));
+  }
+}
+
+export async function abortMultipartAction(id: number, uploadId: string) {
+  await requireSession();
+  try {
+    await api.abortMultipart(id, uploadId);
+  } catch (err) {
+    throw new Error(api.getApiErrorMessage(err));
+  }
+}
+
+export async function getUploadLimitsAction() {
+  const positive = (value: string | undefined, fallback: number) => {
+    const number = Number(value);
+    return Number.isSafeInteger(number) && number > 0 ? number : fallback;
+  };
+  return {
+    threshold: positive(process.env.UPLOAD_MULTIPART_THRESHOLD, 100 * 1024 * 1024),
+    maxSize: positive(process.env.UPLOAD_MULTIPART_MAX_SIZE, 1024 * 1024 * 1024),
+    singleMaxSize: positive(process.env.UPLOAD_SINGLE_MAX_SIZE, 500 * 1024 * 1024),
+  };
 }
 
 export async function uploadCompleteAction(id: number) {
   await requireSession();
   try {
-    return api.uploadComplete(id);
+    return await api.uploadComplete(id);
   } catch (err) {
-    throw err;
+    throw new Error(api.getApiErrorMessage(err));
   }
 }
 
-export async function deleteVideoAction(id: number) {
+export async function deleteVideoAction(id: number): Promise<{ ok: true; pendingCleanup: boolean } | { ok: false; message: string }> {
   await requireSession();
-  return api.deleteVideo(id);
+  try {
+    const result = await api.deleteVideo(id);
+    return { ok: true, pendingCleanup: result.pendingCleanup === true };
+  } catch (err) {
+    return { ok: false, message: api.getApiErrorMessage(err) };
+  }
 }

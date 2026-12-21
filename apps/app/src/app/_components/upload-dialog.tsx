@@ -4,9 +4,9 @@ import { ThumbnailPicker } from "@/app/_components/thumbnail-picker";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
-import { UPLOAD_SINGLE_MAX_SIZE } from "@/config/config";
-import { getSessionStatus, presignUploadAction, unlockSession, uploadCompleteAction } from "@/features/videos/action";
-import { getApiErrorMessage, putToPresign } from "@/features/videos/api";
+import { abortMultipartAction, completeMultipartAction, createMultipartAction, deleteVideoAction, getSessionStatus, getUploadLimitsAction, presignPartsAction, presignUploadAction, unlockSession, uploadCompleteAction } from "@/features/videos/action";
+import { getApiErrorMessage, isPresignRejected, putPart, putToPresign, type MultipartUpload, type UploadedPart } from "@/features/videos/api";
+import type { PresignResponse } from "@/domain/video.types";
 import { ACCEPTED_CONTENT_TYPES, uploadSchema } from "@/features/videos/schema";
 import { formatBytes } from "@/lib/helper";
 import { CloudUpload, FileVideo } from "lucide-react";
@@ -34,6 +34,10 @@ export function UploadDialog({ onClose, onUploaded, unlocked, onUnlocked, onSess
   const busy = step === "uploading" || step === "finalizing";
   const [dragging, setDragging] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
+  const abortRef = useRef<AbortController | null>(null);
+  const multipartRef = useRef<{ session: MultipartUpload; parts: UploadedPart[]; completing: boolean } | null>(null);
+  const singleRef = useRef<PresignResponse | null>(null);
+  const renewSingleRef = useRef(false);
 
   const refreshSessionAfterFailure = async () => {
     try {
@@ -86,7 +90,7 @@ export function UploadDialog({ onClose, onUploaded, unlocked, onUnlocked, onSess
       const issue = result.error.issues[0];
       setError(
         issue.path[0] === "fileSize"
-          ? `Ukuran file melebihi batas ${formatBytes(UPLOAD_SINGLE_MAX_SIZE)}.`
+          ? "Ukuran file tidak valid."
           : "Format tidak didukung. Gunakan MP4, WebM, QuickTime, atau Matroska.",
       );
       setStep("idle");
@@ -98,6 +102,38 @@ export function UploadDialog({ onClose, onUploaded, unlocked, onUnlocked, onSess
     setFile(selected);
     setThumbnailTimestamp(0);
     setStep("selected");
+  };
+
+  const closeDialog = async () => {
+    const state = multipartRef.current;
+    if (state) {
+      try {
+        try {
+          await abortMultipartAction(state.session.id, state.session.upload.uploadId);
+        } catch (err) {
+          if (!state.completing) throw err;
+          const result = await deleteVideoAction(state.session.id);
+          if (!result.ok) throw new Error(result.message);
+        }
+        multipartRef.current = null;
+      } catch (err) {
+        setError(getApiErrorMessage(err));
+        await refreshSessionAfterFailure();
+        return;
+      }
+    }
+    if (singleRef.current) {
+      try {
+        const result = await deleteVideoAction(singleRef.current.id);
+        if (!result.ok) throw new Error(result.message);
+        singleRef.current = null;
+      } catch (err) {
+        setError(getApiErrorMessage(err));
+        await refreshSessionAfterFailure();
+        return;
+      }
+    }
+    onClose();
   };
 
   const startUpload = async () => {
@@ -113,30 +149,72 @@ export function UploadDialog({ onClose, onUploaded, unlocked, onUnlocked, onSess
       return;
     }
     setStep("uploading");
-    setPercent(0);
     setError(null);
+    const controller = new AbortController();
+    abortRef.current = controller;
     try {
-      const presign = await presignUploadAction({
-        filename: file.name,
-        contentType: file.type,
-        fileSize: file.size,
-        thumbnailTimestamp: parsed.data.thumbnailTimestamp,
-      });
-
-      await putToPresign(presign.upload.presignUrl, file, (percent) => setPercent(percent));
-
+      const limits = await getUploadLimitsAction();
+      if (controller.signal.aborted) throw new Error("Unggahan dibatalkan.");
+      if (file.size > limits.maxSize) throw new Error(`Ukuran file melebihi batas ${formatBytes(limits.maxSize)}.`);
+      const input = { filename: file.name, contentType: file.type, fileSize: file.size, thumbnailTimestamp: parsed.data.thumbnailTimestamp };
+      let id: number;
+      if (!singleRef.current && (file.size >= limits.threshold || file.size > limits.singleMaxSize || multipartRef.current)) {
+        const retrying = multipartRef.current !== null;
+        const state = multipartRef.current ?? { session: await createMultipartAction(input), parts: [], completing: false };
+        multipartRef.current = state;
+        const { session, parts } = state;
+        id = session.id;
+        for (let index = parts.length; index < session.upload.totalParts; index++) {
+          if (controller.signal.aborted) throw new Error("Unggahan dibatalkan.");
+          const partNumber = index + 1;
+          let url = session.upload.presignPartUrls[index];
+          if (!url || retrying) {
+            const refreshed = await presignPartsAction(id, session.upload.uploadId, [partNumber]);
+            url = refreshed.parts[0].presignUrl;
+          }
+          const start = index * session.upload.chunkSize;
+          const etag = await putPart(url, file.slice(start, start + session.upload.chunkSize), controller.signal);
+          parts.push({ partNumber, etag });
+          setPercent(Math.round((Math.min(start + session.upload.chunkSize, file.size) / file.size) * 100));
+        }
+        if (controller.signal.aborted) throw new Error("Unggahan dibatalkan.");
+        state.completing = true;
+        setStep("finalizing");
+        await completeMultipartAction(id, session.upload.uploadId, parts);
+        multipartRef.current = null;
+      } else {
+        if (singleRef.current && (renewSingleRef.current || Date.parse(singleRef.current.upload.expiresAt) <= Date.now())) {
+          const result = await deleteVideoAction(singleRef.current.id);
+          if (!result.ok) throw new Error(result.message);
+          singleRef.current = null;
+          renewSingleRef.current = false;
+        }
+        const presign = singleRef.current ?? await presignUploadAction(input);
+        singleRef.current = presign;
+        id = presign.id;
+        if (controller.signal.aborted) throw new Error("Unggahan dibatalkan.");
+        try {
+          await putToPresign(presign.upload.presignUrl, file, setPercent, controller.signal);
+        } catch (err) {
+          if (isPresignRejected(err)) renewSingleRef.current = true;
+          throw err;
+        }
+        singleRef.current = null;
+      }
       setPercent(100);
-      setUploadedId(presign.id);
-      await completeUpload(presign.id);
+      setUploadedId(id);
+      await completeUpload(id);
     } catch (err) {
       setError(getApiErrorMessage(err));
       await refreshSessionAfterFailure();
       setStep("selected");
+    } finally {
+      abortRef.current = null;
     }
   };
 
   return (
-    <Dialog open onClose={onClose} title="Unggah video" className="max-w-xl" dismissible={!busy}>
+    <Dialog open onClose={() => void closeDialog()} title="Unggah video" className="max-w-xl" dismissible={!busy}>
       <p className="mt-2 text-sm leading-relaxed text-muted">
         Pilih video, lalu tentukan gambar sampul sebelum mengunggah.
       </p>
@@ -177,7 +255,7 @@ export function UploadDialog({ onClose, onUploaded, unlocked, onUnlocked, onSess
             <span className="mt-1 block text-sm text-muted">atau klik untuk memilih file</span>
           </span>
           <span className="text-xs leading-relaxed text-muted">
-            MP4, WebM, QuickTime, Matroska · Maks. {formatBytes(UPLOAD_SINGLE_MAX_SIZE)}
+            MP4, WebM, QuickTime, Matroska
           </span>
         </button>
       )}
@@ -201,16 +279,21 @@ export function UploadDialog({ onClose, onUploaded, unlocked, onUnlocked, onSess
               variant="outline"
               size="sm"
               onClick={() => inputRef.current?.click()}
+              disabled={multipartRef.current !== null || singleRef.current !== null}
             >
               Ganti
             </Button>
           </div>
-          <ThumbnailPicker
-            key={`${file.name}-${file.size}-${file.lastModified}`}
-            file={file}
-            value={thumbnailTimestamp}
-            onChange={setThumbnailTimestamp}
-          />
+          {multipartRef.current || singleRef.current ? (
+            <p className="mt-4 text-sm text-muted">Waktu sampul tidak dapat diubah selama unggahan berlangsung.</p>
+          ) : (
+            <ThumbnailPicker
+              key={`${file.name}-${file.size}-${file.lastModified}`}
+              file={file}
+              value={thumbnailTimestamp}
+              onChange={setThumbnailTimestamp}
+            />
+          )}
         </div>
       )}
       {error && (
@@ -233,7 +316,7 @@ export function UploadDialog({ onClose, onUploaded, unlocked, onUnlocked, onSess
       )}
       {!busy && (
         <div className="mt-6 flex flex-col-reverse gap-2 border-t border-border pt-4 sm:flex-row sm:justify-end">
-          <Button type="button" variant="outline" onClick={onClose}>
+          <Button type="button" variant="outline" onClick={() => void closeDialog()}>
             Batal
           </Button>
           {step === "selected" && (
@@ -282,6 +365,7 @@ export function UploadDialog({ onClose, onUploaded, unlocked, onUnlocked, onSess
             </p>
           </div>
           <p className="text-xs text-muted">Biarkan jendela ini terbuka hingga unggahan selesai.</p>
+          {step === "uploading" && <Button type="button" variant="outline" onClick={() => abortRef.current?.abort()}>Hentikan unggahan</Button>}
         </div>
       )}
     </Dialog>

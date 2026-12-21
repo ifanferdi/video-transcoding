@@ -5,6 +5,7 @@ let effectCleanup;
 let client;
 let latestSource;
 let tick;
+let eventRef;
 const originalSetInterval = globalThis.setInterval;
 const originalClearInterval = globalThis.clearInterval;
 globalThis.setInterval = (callback) => {
@@ -32,6 +33,7 @@ class ControlledEventSource {
 const originalEventSource = globalThis.EventSource;
 globalThis.EventSource = ControlledEventSource;
 mock.module("react", () => ({
+  useRef: (initial) => (eventRef ??= { current: initial }),
   useState: (initial) => [
     (state ??= initial),
     (update) => {
@@ -47,6 +49,7 @@ const { useProgress } = await import("@/hooks/use-progress");
 
 function useHarness() {
   state = undefined;
+  eventRef = undefined;
   const persisted = [
     { id: 1, status: "processing" },
     { id: 2, status: "processing" },
@@ -67,6 +70,11 @@ function useHarness() {
   return {
     persisted,
     source: latestSource,
+    reconnect() {
+      effectCleanup?.();
+      useProgress(cached.data);
+      return latestSource;
+    },
     get cache() {
       return cached.data;
     },
@@ -98,6 +106,82 @@ describe("controlled progress events", () => {
     expect(state[1]).toBeUndefined();
     expect(state[2].percent).toBe(42);
   });
+  test("ignores stale and duplicate ordered events before applying any side effects", () => {
+    const run = useHarness();
+    const event = { id: 1, dispatchId: 3, revision: 2, attempt: 1, sequence: 10, updatedAt: "2026-01-02T00:00:00Z" };
+    run.source.emit({ ...event, status: "finishing", percent: 60 });
+    const refreshes = run.refreshes;
+
+    run.source.emit({ ...event, status: "ready", percent: 100 });
+    run.source.emit({ ...event, sequence: 9, status: "failed", percent: 0, isThumbnailReady: true });
+    run.source.emit({ ...event, revision: 1, sequence: 99, status: "processing", percent: 10 });
+    run.source.emit({ ...event, dispatchId: 2, revision: 99, sequence: 99, status: "ready", percent: 100 });
+    expect(state[1]).toEqual({ stage: "finishing", percent: 60 });
+    expect(run.cache[0].status).toBe("finishing");
+    expect(run.refreshes).toBe(refreshes);
+
+    run.source.emit({ ...event, id: 2, sequence: 1, status: "processing", percent: 20 });
+    run.source.emit({ ...event, attempt: 2, sequence: 1, status: "processing", percent: 5 });
+    run.source.emit({ ...event, sequence: 100, status: "ready", percent: 100 });
+    expect(state[1]).toEqual({ stage: "processing", percent: 5 });
+    expect(state[2]).toEqual({ stage: "processing", percent: 20 });
+
+    run.source.emit({ ...event, revision: 3, attempt: 0, sequence: 1, status: "ready", percent: 100 });
+    expect(state[1]).toBeUndefined();
+    run.source.emit({ ...event, attempt: 9, sequence: 100, status: "finishing", percent: 90 });
+    expect(state[1]).toBeUndefined();
+
+    run.source.emit({ ...event, dispatchId: 4, revision: 1, attempt: 0, sequence: 1, status: "processing", percent: 1 });
+    expect(state[1]).toEqual({ stage: "processing", percent: 1 });
+  });
+
+  test("keeps ordered watermarks across reconnects and orders attempt-less events", () => {
+    const run = useHarness();
+    const event = { id: 1, dispatchId: 1, revision: 1, sequence: 3, updatedAt: "2026-01-02T00:00:00Z" };
+    run.source.emit({ ...event, status: "processing", percent: 30 });
+    const source = run.reconnect();
+    source.emit({ ...event, sequence: 2, status: "ready", percent: 100 });
+    expect(state[1]).toEqual({ stage: "processing", percent: 30 });
+    source.emit({ ...event, attempt: 1, sequence: 1, status: "processing", percent: 5 });
+    source.emit({ ...event, sequence: 4, status: "failed", percent: 0 });
+    expect(state[1]).toEqual({ stage: "processing", percent: 5 });
+  });
+
+  test("orders legacy and mixed-version events by timestamp", () => {
+    const run = useHarness();
+    run.source.emit({ id: 1, status: "processing", percent: 50, updatedAt: "2026-01-02T00:00:00Z" });
+    run.source.emit({ id: 1, status: "processing", percent: 20, updatedAt: "2026-01-01T00:00:00Z" });
+    run.source.emit({ id: 1, status: "ready", percent: 100, updatedAt: "2026-01-01T00:00:00Z" });
+    expect(state[1]).toEqual({ stage: "processing", percent: 50 });
+    run.source.emit({ id: 1, status: "processing", percent: 55, updatedAt: "2026-01-02T12:00:00Z" });
+    expect(state[1]).toEqual({ stage: "processing", percent: 55 });
+
+    run.source.emit({ id: 1, dispatchId: 1, revision: 1, sequence: 2, status: "processing", percent: 60, updatedAt: "2026-01-03T00:00:00Z" });
+    run.source.emit({ id: 1, status: "ready", percent: 100, updatedAt: "2026-01-02T00:00:00Z" });
+    expect(state[1]).toEqual({ stage: "processing", percent: 60 });
+    run.source.emit({ id: 1, status: "finishing", percent: 80, updatedAt: "2026-01-04T00:00:00Z" });
+    expect(state[1]).toEqual({ stage: "finishing", percent: 80 });
+    run.source.emit({ id: 1, status: "ready", percent: 100, updatedAt: "2026-01-03T12:00:00Z" });
+    run.source.emit({ id: 1, dispatchId: 1, revision: 1, sequence: 3, status: "ready", percent: 100, updatedAt: "2026-01-03T12:00:00Z" });
+    run.source.emit({ id: 1, dispatchId: 1, revision: 1, sequence: 1, status: "ready", percent: 100, updatedAt: "2026-01-05T00:00:00Z" });
+    expect(state[1]).toEqual({ stage: "finishing", percent: 80 });
+    run.source.emit({ id: 1, dispatchId: 1, revision: 1, sequence: 3, status: "ready", percent: 100, updatedAt: "2026-01-05T00:00:00Z" });
+    expect(state[1]).toBeUndefined();
+  });
+
+  test("does not overwrite persisted ready with a late finishing event", () => {
+    const run = useHarness();
+    run.persisted[0].status = "ready";
+    tick();
+
+    run.source.emit({ id: 1, status: "finishing", percent: 80, updatedAt: "2026-01-01T00:00:00Z" });
+    expect(run.cache[0].status).toBe("ready");
+    expect(run.cache[1].status).toBe("processing");
+
+    run.source.emit({ id: 2, status: "finishing", percent: 80, updatedAt: "2026-01-01T00:00:00Z" });
+    expect(run.cache[1].status).toBe("finishing");
+  });
+
   test("failure reconciles persisted status and reconnect fetches missed changes", () => {
     // The harness invokes the hook with controlled React primitives.
     const run = useHarness();
