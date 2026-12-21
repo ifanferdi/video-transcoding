@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { abortMultipartAction, completeMultipartAction, createMultipartAction, deleteVideoAction, getSessionStatus, getUploadLimitsAction, presignPartsAction, presignUploadAction, unlockSession, uploadCompleteAction } from "@/features/videos/action";
-import { getApiErrorMessage, isPresignRejected, putPart, putToPresign, type MultipartUpload, type UploadedPart } from "@/features/videos/api";
+import { getApiErrorMessage, isPresignRejected, putPart, putToPresign, type MultipartUpload, type PresignInput, type UploadedPart } from "@/features/videos/api";
 import type { PresignResponse } from "@/domain/video.types";
 import { ACCEPTED_CONTENT_TYPES, uploadSchema } from "@/features/videos/schema";
 import { formatBytes } from "@/lib/helper";
@@ -31,6 +31,9 @@ export function UploadDialog({ onClose, onUploaded, unlocked, onUnlocked, onSess
   const [uploadedId, setUploadedId] = useState<number | null>(null);
   const [key, setKey] = useState("");
   const [unlocking, setUnlocking] = useState(false);
+  const [closing, setClosing] = useState(false);
+  const [hasPendingUpload, setHasPendingUpload] = useState(false);
+  const [multipartCompleting, setMultipartCompleting] = useState(false);
   const busy = step === "uploading" || step === "finalizing";
   const [dragging, setDragging] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -38,6 +41,7 @@ export function UploadDialog({ onClose, onUploaded, unlocked, onUnlocked, onSess
   const multipartRef = useRef<{ session: MultipartUpload; parts: UploadedPart[]; completing: boolean } | null>(null);
   const singleRef = useRef<PresignResponse | null>(null);
   const renewSingleRef = useRef(false);
+  const closingRef = useRef(false);
 
   const refreshSessionAfterFailure = async () => {
     try {
@@ -105,35 +109,86 @@ export function UploadDialog({ onClose, onUploaded, unlocked, onUnlocked, onSess
   };
 
   const closeDialog = async () => {
-    const state = multipartRef.current;
-    if (state) {
-      try {
-        try {
-          await abortMultipartAction(state.session.id, state.session.upload.uploadId);
-        } catch (err) {
-          if (!state.completing) throw err;
-          const result = await deleteVideoAction(state.session.id);
-          if (!result.ok) throw new Error(result.message);
-        }
+    if (closingRef.current) return;
+    closingRef.current = true;
+    setClosing(true);
+    try {
+      const state = multipartRef.current;
+      // A lost completion response leaves the upload's state uncertain.
+      if (state && !state.completing) {
+        await abortMultipartAction(state.session.id, state.session.upload.uploadId);
         multipartRef.current = null;
-      } catch (err) {
-        setError(getApiErrorMessage(err));
-        await refreshSessionAfterFailure();
-        return;
+        setHasPendingUpload(singleRef.current !== null);
+        setMultipartCompleting(false);
       }
-    }
-    if (singleRef.current) {
-      try {
+      if (singleRef.current) {
         const result = await deleteVideoAction(singleRef.current.id);
         if (!result.ok) throw new Error(result.message);
         singleRef.current = null;
-      } catch (err) {
-        setError(getApiErrorMessage(err));
-        await refreshSessionAfterFailure();
-        return;
+        setHasPendingUpload(multipartRef.current !== null);
       }
+      if (step === "completion-failed" || state?.completing) onUploaded();
+      onClose();
+    } catch (err) {
+      setError(getApiErrorMessage(err));
+      await refreshSessionAfterFailure();
+    } finally {
+      closingRef.current = false;
+      setClosing(false);
     }
-    onClose();
+  };
+
+  const uploadMultipart = async (file: File, input: PresignInput, signal: AbortSignal) => {
+    const retrying = multipartRef.current !== null;
+    const state = multipartRef.current ?? { session: await createMultipartAction(input), parts: [], completing: false };
+    multipartRef.current = state;
+    setHasPendingUpload(true);
+    const { session, parts } = state;
+    for (let index = parts.length; index < session.upload.totalParts; index++) {
+      if (signal.aborted) throw new Error("Unggahan dibatalkan.");
+      const partNumber = index + 1;
+      let url = session.upload.presignPartUrls[index];
+      if (!url || retrying) {
+        const refreshed = await presignPartsAction(session.id, session.upload.uploadId, [partNumber]);
+        url = refreshed.parts[0].presignUrl;
+      }
+      const start = index * session.upload.chunkSize;
+      const etag = await putPart(url, file.slice(start, start + session.upload.chunkSize), signal);
+      parts.push({ partNumber, etag });
+      setPercent(Math.round((Math.min(start + session.upload.chunkSize, file.size) / file.size) * 100));
+    }
+    if (signal.aborted) throw new Error("Unggahan dibatalkan.");
+    state.completing = true;
+    setMultipartCompleting(true);
+    setStep("finalizing");
+    await completeMultipartAction(session.id, session.upload.uploadId, parts);
+    multipartRef.current = null;
+    setHasPendingUpload(singleRef.current !== null);
+    setMultipartCompleting(false);
+    return session.id;
+  };
+
+  const uploadSingle = async (file: File, input: PresignInput, signal: AbortSignal) => {
+    if (singleRef.current && (renewSingleRef.current || Date.parse(singleRef.current.upload.expiresAt) <= Date.now())) {
+      const result = await deleteVideoAction(singleRef.current.id);
+      if (!result.ok) throw new Error(result.message);
+      singleRef.current = null;
+      setHasPendingUpload(multipartRef.current !== null);
+      renewSingleRef.current = false;
+    }
+    const presign = singleRef.current ?? await presignUploadAction(input);
+    singleRef.current = presign;
+    setHasPendingUpload(true);
+    if (signal.aborted) throw new Error("Unggahan dibatalkan.");
+    try {
+      await putToPresign(presign.upload.presignUrl, file, setPercent, signal);
+    } catch (err) {
+      if (isPresignRejected(err)) renewSingleRef.current = true;
+      throw err;
+    }
+    singleRef.current = null;
+    setHasPendingUpload(multipartRef.current !== null);
+    return presign.id;
   };
 
   const startUpload = async () => {
@@ -157,50 +212,9 @@ export function UploadDialog({ onClose, onUploaded, unlocked, onUnlocked, onSess
       if (controller.signal.aborted) throw new Error("Unggahan dibatalkan.");
       if (file.size > limits.maxSize) throw new Error(`Ukuran file melebihi batas ${formatBytes(limits.maxSize)}.`);
       const input = { filename: file.name, contentType: file.type, fileSize: file.size, thumbnailTimestamp: parsed.data.thumbnailTimestamp };
-      let id: number;
-      if (!singleRef.current && (file.size >= limits.threshold || file.size > limits.singleMaxSize || multipartRef.current)) {
-        const retrying = multipartRef.current !== null;
-        const state = multipartRef.current ?? { session: await createMultipartAction(input), parts: [], completing: false };
-        multipartRef.current = state;
-        const { session, parts } = state;
-        id = session.id;
-        for (let index = parts.length; index < session.upload.totalParts; index++) {
-          if (controller.signal.aborted) throw new Error("Unggahan dibatalkan.");
-          const partNumber = index + 1;
-          let url = session.upload.presignPartUrls[index];
-          if (!url || retrying) {
-            const refreshed = await presignPartsAction(id, session.upload.uploadId, [partNumber]);
-            url = refreshed.parts[0].presignUrl;
-          }
-          const start = index * session.upload.chunkSize;
-          const etag = await putPart(url, file.slice(start, start + session.upload.chunkSize), controller.signal);
-          parts.push({ partNumber, etag });
-          setPercent(Math.round((Math.min(start + session.upload.chunkSize, file.size) / file.size) * 100));
-        }
-        if (controller.signal.aborted) throw new Error("Unggahan dibatalkan.");
-        state.completing = true;
-        setStep("finalizing");
-        await completeMultipartAction(id, session.upload.uploadId, parts);
-        multipartRef.current = null;
-      } else {
-        if (singleRef.current && (renewSingleRef.current || Date.parse(singleRef.current.upload.expiresAt) <= Date.now())) {
-          const result = await deleteVideoAction(singleRef.current.id);
-          if (!result.ok) throw new Error(result.message);
-          singleRef.current = null;
-          renewSingleRef.current = false;
-        }
-        const presign = singleRef.current ?? await presignUploadAction(input);
-        singleRef.current = presign;
-        id = presign.id;
-        if (controller.signal.aborted) throw new Error("Unggahan dibatalkan.");
-        try {
-          await putToPresign(presign.upload.presignUrl, file, setPercent, controller.signal);
-        } catch (err) {
-          if (isPresignRejected(err)) renewSingleRef.current = true;
-          throw err;
-        }
-        singleRef.current = null;
-      }
+      const id = !singleRef.current && (file.size >= limits.threshold || file.size > limits.singleMaxSize || multipartRef.current)
+        ? await uploadMultipart(file, input, controller.signal)
+        : await uploadSingle(file, input, controller.signal);
       setPercent(100);
       setUploadedId(id);
       await completeUpload(id);
@@ -214,7 +228,7 @@ export function UploadDialog({ onClose, onUploaded, unlocked, onUnlocked, onSess
   };
 
   return (
-    <Dialog open onClose={() => void closeDialog()} title="Unggah video" className="max-w-xl" dismissible={!busy}>
+    <Dialog open onClose={() => void closeDialog()} title="Unggah video" className="max-w-xl" dismissible={!busy && !closing}>
       <p className="mt-2 text-sm leading-relaxed text-muted">
         Pilih video, lalu tentukan gambar sampul sebelum mengunggah.
       </p>
@@ -279,12 +293,12 @@ export function UploadDialog({ onClose, onUploaded, unlocked, onUnlocked, onSess
               variant="outline"
               size="sm"
               onClick={() => inputRef.current?.click()}
-              disabled={multipartRef.current !== null || singleRef.current !== null}
+              disabled={hasPendingUpload}
             >
               Ganti
             </Button>
           </div>
-          {multipartRef.current || singleRef.current ? (
+          {hasPendingUpload ? (
             <p className="mt-4 text-sm text-muted">Waktu sampul tidak dapat diubah selama unggahan berlangsung.</p>
           ) : (
             <ThumbnailPicker
@@ -305,27 +319,30 @@ export function UploadDialog({ onClose, onUploaded, unlocked, onUnlocked, onSess
         </p>
       )}
       {step === "completion-failed" && (
-        <p className="mt-4 text-sm text-muted">File sudah diunggah. Coba kembali menyiapkan pemrosesan tanpa mengunggah ulang.</p>
+        <p className="mt-4 text-sm text-muted">File sudah diunggah. Coba kembali menyiapkan pemrosesan tanpa mengunggah ulang. Jika ditutup, periksa statusnya di daftar video; pemrosesan mungkin sudah dimulai.</p>
+      )}
+      {step === "selected" && multipartCompleting && (
+        <p className="mt-4 text-sm text-muted">Penyelesaian unggahan belum dapat dipastikan. Coba lagi, atau tutup dan periksa video di daftar; unggahan tidak akan dihapus otomatis.</p>
       )}
       {!unlocked && !busy && (
         <form onSubmit={unlock} className="mt-4 space-y-3">
           <label htmlFor="upload-unlock-key" className="block text-sm text-muted">Buka akses kembali untuk melanjutkan.</label>
-          <Input id="upload-unlock-key" type="password" value={key} onChange={(event) => setKey(event.target.value)} autoComplete="off" disabled={unlocking} required />
-          <Button type="submit" disabled={unlocking || !key.trim()}>{unlocking ? "Membuka akses…" : "Buka akses"}</Button>
+          <Input id="upload-unlock-key" type="password" value={key} onChange={(event) => setKey(event.target.value)} autoComplete="off" disabled={unlocking || closing} required />
+          <Button type="submit" disabled={unlocking || closing || !key.trim()}>{unlocking ? "Membuka akses…" : "Buka akses"}</Button>
         </form>
       )}
       {!busy && (
         <div className="mt-6 flex flex-col-reverse gap-2 border-t border-border pt-4 sm:flex-row sm:justify-end">
-          <Button type="button" variant="outline" onClick={() => void closeDialog()}>
-            Batal
+          <Button type="button" variant="outline" onClick={() => void closeDialog()} disabled={closing}>
+            {step === "completion-failed" || multipartCompleting ? "Tutup" : "Batal"}
           </Button>
           {step === "selected" && (
-            <Button type="button" onClick={startUpload} disabled={!unlocked}>
+            <Button type="button" onClick={startUpload} disabled={!unlocked || closing}>
               Unggah video
             </Button>
           )}
           {step === "completion-failed" && uploadedId !== null && (
-            <Button type="button" onClick={() => void completeUpload(uploadedId)} disabled={!unlocked}>
+            <Button type="button" onClick={() => void completeUpload(uploadedId)} disabled={!unlocked || closing}>
               Coba siapkan pemrosesan lagi
             </Button>
           )}

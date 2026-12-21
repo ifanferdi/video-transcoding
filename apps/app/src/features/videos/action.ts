@@ -85,11 +85,7 @@ export async function lockSession(): Promise<{ revoked: boolean }> {
 }
 
 export async function listVideosAction(params: ListParams) {
-  try {
-    return api.listVideos(params);
-  } catch (err) {
-    throw err;
-  }
+  return api.listVideos(params);
 }
 
 export async function presignUploadAction(input: PresignInput) {

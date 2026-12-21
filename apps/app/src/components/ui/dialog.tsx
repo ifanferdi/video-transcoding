@@ -50,9 +50,9 @@ export function Dialog({
     <dialog
       ref={ref}
       aria-labelledby={titleId}
-      // `cancel` = tombol Escape; dicegah selama dialog tidak boleh ditutup.
       onCancel={(event) => {
-        if (!dismissible) event.preventDefault();
+        event.preventDefault();
+        if (dismissible) onClose();
       }}
       onClose={onClose}
       onClick={(event) => {

@@ -33,8 +33,6 @@ const socials = [
 const socialClass =
   "inline-flex min-h-11 items-center gap-2 rounded-lg border border-border bg-surface px-3 py-2 text-sm font-medium text-foreground transition-colors hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent";
 
-const filledGroups = techStack.filter((group) => group.items.length > 0);
-
 export function AboutDialog({ onClose }: AboutDialogProps) {
   const [avatarFailed, setAvatarFailed] = useState(false);
   const initials = profile.fullName
@@ -112,7 +110,7 @@ export function AboutDialog({ onClose }: AboutDialogProps) {
         <section className="border-t border-border pt-5">
           <h4 className="text-sm font-semibold text-foreground">Teknologi</h4>
           <div className="mt-3 space-y-4">
-            {filledGroups.map((group) => (
+            {techStack.map((group) => (
               <div key={group.category}>
                 <p className="text-sm font-medium text-foreground">{group.category}</p>
                 <div className="mt-1 flex flex-wrap gap-x-3 gap-y-1">

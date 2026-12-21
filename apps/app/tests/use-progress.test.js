@@ -62,6 +62,7 @@ function useHarness() {
       cached = { data: structuredClone(persisted) };
       return Promise.resolve();
     },
+    getQueryData: () => cached,
     setQueryData: (_key, update) => {
       cached = update(cached);
     },
@@ -180,6 +181,51 @@ describe("controlled progress events", () => {
 
     run.source.emit({ id: 2, status: "finishing", percent: 80, updatedAt: "2026-01-01T00:00:00Z" });
     expect(run.cache[1].status).toBe("finishing");
+  });
+
+  test("late finishing and transient progress cannot replace persisted ready or failed jobs, but retries resume", () => {
+    const run = useHarness();
+    run.persisted[0].status = "ready";
+    run.persisted[1].status = "failed";
+    tick();
+
+    run.source.emit({ id: 1, status: "finishing", percent: 100 });
+    run.source.emit({ id: 2, status: "processing", percent: 41 });
+    expect(run.cache.map((video) => video.status)).toEqual(["ready", "failed"]);
+    expect(state[1]).toBeUndefined();
+    expect(state[2]).toBeUndefined();
+
+    run.persisted[1].status = "processing";
+    tick();
+    run.source.emit({ id: 2, status: "processing", percent: 12 });
+    expect(state[2]).toEqual({ stage: "processing", percent: 12 });
+  });
+
+  test("a retry event replays after the failed cache refreshes", () => {
+    const run = useHarness();
+    run.persisted[0].status = "failed";
+    tick();
+
+    const retry = {
+      id: 1,
+      dispatchId: 4,
+      revision: 1,
+      attempt: 1,
+      sequence: 1,
+      updatedAt: "2026-01-02T00:00:00Z",
+      status: "processing",
+      percent: 12,
+    };
+    const refreshes = run.refreshes;
+    run.source.emit(retry);
+    expect(run.refreshes).toBe(refreshes + 1);
+    expect(run.cache[0].status).toBe("failed");
+    expect(state[1]).toBeUndefined();
+
+    run.persisted[0].status = "processing";
+    tick();
+    run.source.emit(retry);
+    expect(state[1]).toEqual({ stage: "processing", percent: 12 });
   });
 
   test("failure reconciles persisted status and reconnect fetches missed changes", () => {

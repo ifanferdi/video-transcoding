@@ -45,19 +45,25 @@ export function useProgress(videos: Tracked[]) {
           if (order <= 0) return;
         }
       }
+      const stage = payload.status;
+      const persisted = queryClient.getQueryData<ListResponse>(["videos"])?.data.find((video) => video.id === payload.id);
+      if (persisted && ["ready", "failed"].includes(persisted.status) && ACTIVE_STATUSES.includes(stage)) {
+        refresh();
+        return;
+      }
+
       if (hasOrder) {
         latestEvents.current[payload.id] = { ordered: payload as OrderedEvent, latest: payload };
       } else {
         latestEvents.current[payload.id] = { ordered: previous?.ordered, latest: payload };
       }
 
-      const stage = payload.status;
       if (stage === "ready") {
         setProgress((prev) => { const next = { ...prev }; delete next[payload.id]; return next; });
         refresh();
         return;
       }
-      if (payload.isThumbnailReady) queryClient.invalidateQueries({ queryKey: ["videos"] });
+
 
       setProgress((prev) => ({
         ...prev,

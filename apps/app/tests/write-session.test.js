@@ -1,4 +1,5 @@
 import { afterAll, beforeEach, describe, expect, mock, test } from "bun:test";
+import { Agent } from "node:https";
 import { startFixtureBackend } from "./fixture-backend";
 
 const fixture = startFixtureBackend();
@@ -22,6 +23,7 @@ process.env.OPERATOR_SESSION_REDIS_REST_TOKEN = "fixture-redis-token";
 mock.module("server-only", () => ({}));
 const actions = await import("@/features/videos/action");
 const api = await import("@/features/videos/api");
+const { apiServer } = await import("@/lib/api-server");
 const input = {
   filename: "sample.mp4",
   contentType: "video/mp4",
@@ -82,6 +84,70 @@ describe("write sessions against isolated backend", () => {
     const video = await actions.presignUploadAction(input);
     fixture.videos.set(video.id, { ...video, status: "processing" });
     expect(await actions.deleteVideoAction(video.id)).toEqual({ ok: false, message: "Video is processing." });
+  });
+  test("production rejects HTTP write URLs without sending a request, but permits public GETs", async () => {
+    const previous = process.env.NODE_ENV;
+    process.env.NODE_ENV = "production";
+    try {
+      await expect(apiServer.post("/api/v1/videos/presign", input)).rejects.toThrow("HTTPS");
+      await expect(apiServer.post(`${fixture.server.url.origin}/api/v1/videos/presign`, input, {
+        baseURL: "https://localhost",
+      })).rejects.toThrow("HTTPS");
+      expect(fixture.requests).toHaveLength(0);
+      await apiServer.get("/api/v1/videos");
+      expect(fixture.requests).toHaveLength(1);
+      expect(fixture.requests[0].headers.has("authorization")).toBe(false);
+      await api.putToPresign(`${fixture.server.url.origin}/storage/1`, new File(["data"], "sample.mp4"));
+      expect(fixture.requests[1].method).toBe("PUT");
+      expect(fixture.requests[1].headers.has("authorization")).toBe(false);
+    } finally {
+      process.env.NODE_ENV = previous;
+    }
+  });
+  test("production sends HTTPS writes but never follows redirects", async () => {
+    const key = `-----BEGIN PRIVATE KEY-----
+MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgNV0MDunNRdbceIBt
+JboFCXwrgeF0mdDLbOjNp19GWNGhRANCAAQNKCZ6ENt0igzEoFACVsNYXoFTHNAQ
+YkWTDWz9DOqtfyinoncTYbaN5rfVxv+3UfZp3uU0i6WFJz/b12vvbblb
+-----END PRIVATE KEY-----`;
+    const cert = `-----BEGIN CERTIFICATE-----
+MIIBeTCCAR6gAwIBAgIUYoUAwq9mkV9PdqwQWQOM7IRV17wwCgYIKoZIzj0EAwIw
+FDESMBAGA1UEAwwJbG9jYWxob3N0MB4XDTI2MTIyMTA2MTgyNloXDTM2MTIxODA2
+MTgyNlowFDESMBAGA1UEAwwJbG9jYWxob3N0MFkwEwYHKoZIzj0CAQYIKoZIzj0D
+AQcDQgAEDSgmehDbdIoMxKBQAlbDWF6BUxzQEGJFkw1s/QzqrX8op6J3E2G2jea3
+1cb/t1H2ad7lNIulhSc/29dr7225W6NOMEwwHQYDVR0OBBYEFJkeQT66A4+EPJGJ
+ZToDcInV0krmMA8GA1UdEwEB/wQFMAMBAf8wGgYDVR0RBBMwEYIJbG9jYWxob3N0
+hwR/AAABMAoGCCqGSM49BAMCA0kAMEYCIQDYvzz0Xdzo4RtLG+WtQLm7PZ1oOZm4
+H7VWlXdfcyEEEQIhALdgFog9eOhUbzuvuqBDCziqb20/gjEfyd+HgtqK577T
+-----END CERTIFICATE-----`;
+    const received = [];
+    const secure = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      tls: { key, cert },
+      fetch(req) {
+        received.push({ path: new URL(req.url).pathname, authorization: req.headers.get("authorization") });
+        if (new URL(req.url).pathname === "/redirect") {
+          return new Response(null, { status: 307, headers: { location: `${fixture.server.url.origin}/api/v1/videos/presign` } });
+        }
+        return Response.json({ ok: true });
+      },
+    });
+    const previous = process.env.NODE_ENV;
+    process.env.NODE_ENV = "production";
+    try {
+      const config = { baseURL: secure.url.origin, httpsAgent: new Agent({ rejectUnauthorized: false }) };
+      expect((await apiServer.post("/write", {}, config)).data).toEqual({ ok: true });
+      await expect(apiServer.post("/redirect", {}, config)).rejects.toMatchObject({ response: { status: 307 } });
+      expect(received).toEqual([
+        { path: "/write", authorization: "Bearer fixture-operator-token" },
+        { path: "/redirect", authorization: "Bearer fixture-operator-token" },
+      ]);
+      expect(fixture.requests).toHaveLength(0);
+    } finally {
+      process.env.NODE_ENV = previous;
+      secure.stop(true);
+    }
   });
   test("only storage authorization failures require a new single-part presign", () => {
     expect(api.isPresignRejected({ isAxiosError: true, response: { status: 403 } })).toBe(true);

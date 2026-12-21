@@ -13,20 +13,14 @@ interface VideoPlayerDialogProps {
 
 export function VideoPlayerDialog({ video, onClose }: VideoPlayerDialogProps) {
   const containerRef = useRef<HTMLDivElement>(null);
-  const playerRef = useRef<ReturnType<typeof createPlayer> | null>(null);
-
-  const masterUrl = video?.playback?.masterUrl;
+  const masterUrl = video.playback?.masterUrl;
 
   useEffect(() => {
     if (!masterUrl) return;
     const container = containerRef.current;
     if (!container) return;
     const player = createPlayer(container, masterUrl);
-    playerRef.current = player;
-    return () => {
-      player.dispose();
-      playerRef.current = null;
-    };
+    return () => player.dispose();
   }, [masterUrl]);
 
   return (
