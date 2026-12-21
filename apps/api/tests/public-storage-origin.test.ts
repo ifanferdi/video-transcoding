@@ -14,4 +14,6 @@ test('production requires an explicit public HTTPS storage origin', () => {
   expect(() => validatePublicStorageOrigin(undefined, undefined, 'production')).toThrow();
   expect(validatePublicStorageOrigin('development', 'http://localhost:9000', 'production')).toBe('http://localhost:9000');
   expect(validatePublicStorageOrigin(undefined, 'https://media.example.com', 'production')).toBe('https://media.example.com');
+  expect(validatePublicStorageOrigin('production', 'https://192.2.1.1')).toBe('https://192.2.1.1');
+  expect(validatePublicStorageOrigin('production', 'https://192.0.3.1')).toBe('https://192.0.3.1');
 });
