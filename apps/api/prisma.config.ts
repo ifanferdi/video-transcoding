@@ -6,7 +6,7 @@ import config from './src/config/config';
 export default defineConfig({
   schema: 'src/infrastructure/database/prisma/schemas/schema.prisma',
   migrations: {
-    path: 'src/infrastructure/database/prisma/schemas/migrations',
+    path: 'src/infrastructure/database/migrations',
     seed: 'bun src/infrastructure/database/seeders/index.ts',
   },
   // engine: 'classic',
