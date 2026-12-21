@@ -36,9 +36,9 @@ The easiest way to deploy your Next.js app is to use the [Vercel Platform](https
 Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
 # Operator sessions
 
-Write access requires `UPLOAD_SECRET` and a shared Redis service with an Upstash-compatible REST API. Set `OPERATOR_SESSION_REDIS_REST_URL` and `OPERATOR_SESSION_REDIS_REST_TOKEN` on every app instance, pointing to the same database. The REST endpoint must use HTTPS in production. `UPLOAD_KEY_TTL` sets the session lifetime in seconds (default 3600).
+Write access requires a strong `UPLOAD_SECRET`, shared by all app instances. It signs the operator's HTTP-only session cookie. `UPLOAD_KEY_TTL` sets the session lifetime in seconds (default 3600).
 
-There is one operator session for this deployment: unlocking in any browser revokes the previous session. Lock revokes the current token across instances. Session checks fail closed if Redis is unavailable; existing browser controls recheck periodically and on focus. A write already authorized before a lock can still finish. The app must use a dedicated Redis database or isolate its key from other deployments; Redis persistence and availability determine session continuity. Backend endpoints must also enforce their own write protection.
+Each browser has its own session. Lock removes that browser's cookie; a copied cookie remains valid until expiry or `UPLOAD_SECRET` rotation. Rotating the secret invalidates all sessions and changes the operator access key. Existing sessions from the previous Redis-backed implementation must unlock again. Backend endpoints must also enforce their own write protection.
 
 Set `OPERATOR_TOKEN` on the app server to the same value as the backend. It is separate from `UPLOAD_SECRET` and must not use a `NEXT_PUBLIC_` prefix or be placed in browser code. The app forwards it only for authenticated writes. In production, `NEXT_PUBLIC_API_URL` must resolve to an HTTPS backend for writes; write redirects are rejected, so configure the final backend URL directly. Development permits HTTP. Keep the app's `UPLOAD_MULTIPART_THRESHOLD`, `UPLOAD_MULTIPART_MAX_SIZE`, and `UPLOAD_SINGLE_MAX_SIZE` aligned with the backend; their defaults are 100 MiB, 1 GiB, and 500 MiB respectively.
 

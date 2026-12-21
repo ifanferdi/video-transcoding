@@ -1,5 +1,6 @@
 import { afterAll, beforeEach, describe, expect, mock, test } from "bun:test";
 import { Agent } from "node:https";
+import { createHmac } from "node:crypto";
 import { startFixtureBackend } from "./fixture-backend";
 
 const fixture = startFixtureBackend();
@@ -18,8 +19,6 @@ mock.module("@/config/config", () => ({
   IS_PRODUCTION: false,
 }));
 process.env.OPERATOR_TOKEN = "fixture-operator-token";
-process.env.OPERATOR_SESSION_REDIS_REST_URL = `${fixture.server.url.origin}/redis`;
-process.env.OPERATOR_SESSION_REDIS_REST_TOKEN = "fixture-redis-token";
 mock.module("server-only", () => ({}));
 const actions = await import("@/features/videos/action");
 const api = await import("@/features/videos/api");
@@ -64,14 +63,7 @@ describe("write sessions against isolated backend", () => {
     expect(put.headers.has("cookie")).toBe(false);
     expect(fixture.requests.filter((r) => r.path.startsWith("/api/") && r.method !== "GET")
       .every((r) => r.headers.get("authorization") === "Bearer fixture-operator-token")).toBe(true);
-    expect(
-      fixture.redisRequests.some(
-        (r) => r.args[0] === "SET" && r.args[3] === "EX" && r.args[4] === 60,
-      ),
-    ).toBe(true);
-    expect(
-      fixture.redisRequests.every((r) => r.authorization === "Bearer fixture-redis-token"),
-    ).toBe(true);
+    expect(fixture.redisRequests).toHaveLength(0);
   });
   test("write requests fail closed without an operator token and preserve conflict errors", async () => {
     await actions.unlockSession("fixture-key");
@@ -171,17 +163,24 @@ H7VWlXdfcyEEEQIhALdgFog9eOhUbzuvuqBDCziqb20/gjEfyd+HgtqK577T
     expect(fixture.requests.filter((r) => r.path.startsWith("/storage/"))
       .every((r) => !r.headers.has("authorization"))).toBe(true);
   });
-  test("a new session revokes the previous token and stale logout does not revoke the new one", async () => {
+  test("tampered session is rejected and lock clears the current browser cookie", async () => {
     await actions.unlockSession("fixture-key");
-    const oldToken = jar.get("write_session");
-    await actions.unlockSession("fixture-key");
-    const newToken = jar.get("write_session");
-    jar.set("write_session", oldToken);
+    const token = jar.get("write_session");
+    jar.set("write_session", token.replace(/^v1\.(\d)/, (_, digit) => `v1.${digit === "1" ? "2" : "1"}`));
     await expect(actions.presignUploadAction(input)).rejects.toThrow();
-    await actions.lockSession();
-    jar.set("write_session", newToken);
+    const payload = token.slice(0, token.lastIndexOf("."));
+    jar.set("write_session", `${payload}.${"0".repeat(64)}`);
+    await expect(actions.presignUploadAction(input)).rejects.toThrow();
+    const otherSignature = createHmac("sha256", "different-secret").update(`operator-session:${payload}`).digest("hex");
+    jar.set("write_session", `${payload}.${otherSignature}`);
+    await expect(actions.presignUploadAction(input)).rejects.toThrow();
+    jar.set("write_session", token);
     expect(await actions.isSessionUnlocked()).toBe(true);
-    expect(fixture.redisRequests.some((r) => r.args[0] === "EVAL")).toBe(true);
+    await actions.lockSession();
+    expect(await actions.isSessionUnlocked()).toBe(false);
+    jar.set("write_session", token);
+    expect(await actions.isSessionUnlocked()).toBe(true);
+    expect(fixture.redisRequests).toHaveLength(0);
   });
   test("locked and expired sessions cannot write", async () => {
     await actions.unlockSession("fixture-key");

@@ -1,15 +1,17 @@
 "use server";
 
-import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
+import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { cookies } from "next/headers";
 import { IS_PRODUCTION, UPLOAD_KEY_TTL, UPLOAD_SECRET } from "@/config/config";
 import { ListParams, PresignInput } from "@/features/videos/api";
 import * as api from "@/features/videos/api";
-import { issueSession, revokeSession, sessionMatches } from "@/lib/operator-session-store";
 
 const COOKIE_NAME = "write_session";
 const MAX_KEY_LENGTH = 256;
 const sessionTTL = Number.isSafeInteger(UPLOAD_KEY_TTL) && UPLOAD_KEY_TTL > 0 ? UPLOAD_KEY_TTL : 3600;
+function signSession(payload: string): string {
+  return createHmac("sha256", UPLOAD_SECRET).update(`operator-session:${payload}`).digest("hex");
+}
 async function requireSession() {
   if (!(await isSessionUnlocked())) throw new Error("Session expired or locked. Unlock access again.");
 }
@@ -39,8 +41,8 @@ export async function unlockSession(key: unknown): Promise<{ ok: boolean }> {
   if (!isValidKey(key)) return { ok: false };
 
   const store = await cookies();
-  const token = `${Date.now() + sessionTTL * 1000}.${randomBytes(32).toString("hex")}`;
-  await issueSession(token, sessionTTL);
+  const payload = `v1.${Date.now() + sessionTTL * 1000}.${randomBytes(32).toString("hex")}`;
+  const token = `${payload}.${signSession(payload)}`;
   store.set(COOKIE_NAME, token, {
     httpOnly: true,
     sameSite: "lax",
@@ -60,28 +62,19 @@ export async function isSessionUnlocked(): Promise<boolean> {
 export async function getSessionStatus(): Promise<{ unlocked: boolean; remainingMs: number }> {
   const store = await cookies();
   const token = store.get(COOKIE_NAME)?.value;
-  const match = token?.match(/^(\d+)\.[a-f0-9]{64}$/);
+  const match = token?.match(/^v1\.(\d+)\.([a-f0-9]{64})\.([a-f0-9]{64})$/);
   const expiresAt = match ? Number(match[1]) : 0;
-  if (!token || !Number.isSafeInteger(expiresAt) || expiresAt <= Date.now()) return { unlocked: false, remainingMs: 0 };
-  try {
-    const matches = await sessionMatches(token);
-    const remainingMs = Math.max(0, expiresAt - Date.now());
-    return matches && remainingMs > 0 ? { unlocked: true, remainingMs } : { unlocked: false, remainingMs: 0 };
-  } catch {
-    return { unlocked: false, remainingMs: 0 };
-  }
+  if (!UPLOAD_SECRET || !match || !Number.isSafeInteger(expiresAt) || expiresAt <= Date.now()) return { unlocked: false, remainingMs: 0 };
+  const expected = Buffer.from(signSession(`v1.${match[1]}.${match[2]}`), "hex");
+  const actual = Buffer.from(match[3], "hex");
+  if (!timingSafeEqual(expected, actual)) return { unlocked: false, remainingMs: 0 };
+  return { unlocked: true, remainingMs: Math.max(0, expiresAt - Date.now()) };
 }
 
 export async function lockSession(): Promise<{ revoked: boolean }> {
   const store = await cookies();
-  const token = store.get(COOKIE_NAME)?.value;
   store.delete(COOKIE_NAME);
-  try {
-    if (token) await revokeSession(token);
-    return { revoked: true };
-  } catch {
-    return { revoked: false };
-  }
+  return { revoked: true };
 }
 
 export async function listVideosAction(params: ListParams) {

@@ -4,7 +4,6 @@ const mediaDir = process.env.FIXTURE_MEDIA_DIR;
 if (!mediaDir) throw new Error("Set FIXTURE_MEDIA_DIR to the generated media directory");
 const origin = `http://127.0.0.1:${port}`;
 const clients = new Set();
-let session = null;
 let nextId = 4;
 const video = (id, title, status) => ({
   id, title, status, sourceKey: `source/${id}`, hlsKey: "media/master.m3u8", thumbnailKey: "media/thumbnail.jpg",
@@ -20,15 +19,6 @@ const json = (body, status = 200) => Response.json(body, { status, headers: cors
 const server = Bun.serve({ hostname: "127.0.0.1", port, async fetch(req) {
   const url = new URL(req.url);
   if (req.method === "OPTIONS") return new Response(null, { headers: cors });
-  if (url.pathname === "/redis" && req.method === "POST") {
-    if (req.headers.get("authorization") !== "Bearer fixture-redis-token") return json({ error: "unauthorized" }, 401);
-    const args = await req.json();
-    if (args[0] === "SET") { session = { token: args[2], expires: Date.now() + args[4] * 1000 }; return json({ result: "OK" }); }
-    if (session && session.expires <= Date.now()) session = null;
-    if (args[0] === "GET") return json({ result: session?.token ?? null });
-    if (args[0] === "EVAL") { const matches = session?.token === args[4]; if (matches) session = null; return json({ result: matches ? 1 : 0 }); }
-    return json({ error: "unsupported command" }, 400);
-  }
   if (url.pathname === "/api/v1/sse/videos/progress") {
     let controller;
     const stream = new ReadableStream({ start(c) { controller = c; clients.add(c); c.enqueue(new TextEncoder().encode(": connected\n\n")); }, cancel() { clients.delete(controller); } });

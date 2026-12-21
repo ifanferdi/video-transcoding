@@ -102,14 +102,13 @@ export function VideoLibrary({ initialData, initialUnlocked }: VideoLibraryProps
     setLocking(true);
     setLockError(null);
     try {
-      const result = await lockSession();
+      await lockSession();
       setUnlocked(false);
       setDeleting(null);
-      if (!result.revoked) setLockError("Akses di browser ini dikunci, tetapi pencabutan sesi di server gagal. Sesi yang disalin mungkin masih berlaku hingga kedaluwarsa.");
     } catch {
       setUnlocked(false);
       setDeleting(null);
-      setLockError("Penguncian gagal dikonfirmasi. Sesi di browser dan server mungkin masih berlaku; coba lagi setelah membuka akses.");
+      setLockError("Penguncian gagal dikonfirmasi. Sesi di browser mungkin masih berlaku; coba lagi setelah membuka akses.");
     } finally {
       setLocking(false);
     }
