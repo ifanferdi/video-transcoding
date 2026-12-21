@@ -2,7 +2,7 @@
 
 import { GithubIcon, InstagramIcon, LinkedinIcon } from "@/components/ui/brand-icons";
 import { Dialog } from "@/components/ui/dialog";
-import { projectIntro, techStack } from "@/config/about";
+import { techStack } from "@/config/about";
 import { profile } from "@/config/config";
 import { Globe, Mail } from "lucide-react";
 import Image from "next/image";
@@ -30,23 +30,8 @@ const socials = [
   { key: "website", label: "Website", url: profile.social.website, icon: <Globe size={15} /> },
 ].filter((social) => social.url);
 
-/**
- * Tombol link keluar. Sengaja dibedakan dari chip tech stack di bawah: bentuknya
- * `rounded-lg` + ada shadow saat diam, sedangkan chip `rounded-full` tanpa shadow —
- * supaya sekilas kelihatan mana yang bisa diklik dan mana yang sekadar label.
- */
-const socialClass = [
-  "inline-flex items-center gap-2 rounded-lg border border-border bg-surface-hover px-3.5 py-2",
-  "text-xs font-medium text-foreground shadow-sm",
-  "transition-[background-color,border-color,transform,box-shadow] duration-200 ease-out",
-  "hover:border-accent hover:bg-accent hover:shadow-lg hover:shadow-accent/30",
-  "active:translate-y-0 active:scale-[0.97]",
-  "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/50",
-  "focus-visible:ring-offset-2 focus-visible:ring-offset-surface",
-  "motion-reduce:transform-none",
-].join(" ");
-
-const filledGroups = techStack.filter((group) => group.items.length > 0);
+const socialClass =
+  "inline-flex min-h-11 items-center gap-2 rounded-lg border border-border bg-surface px-3 py-2 text-sm font-medium text-foreground transition-colors hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent";
 
 export function AboutDialog({ onClose }: AboutDialogProps) {
   const [avatarFailed, setAvatarFailed] = useState(false);
@@ -59,11 +44,11 @@ export function AboutDialog({ onClose }: AboutDialogProps) {
     .toUpperCase();
 
   return (
-    <Dialog open onClose={onClose} title="About" className="max-w-2xl">
-      <div className="mt-5 max-h-[70vh] space-y-6 overflow-y-auto pr-1">
+    <Dialog open onClose={onClose} title="Tentang proyek" className="max-w-2xl">
+      <div className="mt-5 space-y-6">
         <section className="flex items-center gap-4">
           {avatarFailed ? (
-            <div className="flex size-16 shrink-0 items-center justify-center rounded-full bg-accent text-lg font-semibold text-foreground">
+            <div className="flex size-16 shrink-0 items-center justify-center rounded-full bg-surface-hover text-lg font-semibold text-foreground">
               {initials || "?"}
             </div>
           ) : (
@@ -87,9 +72,9 @@ export function AboutDialog({ onClose }: AboutDialogProps) {
             {profile.email && (
               <a
                 href={`mailto:${profile.email}`}
-                className="mt-1 inline-flex items-center gap-1.5 text-sm text-muted transition-colors hover:text-foreground"
+                className="mt-1 inline-flex min-h-11 max-w-full items-center gap-1.5 break-all text-sm text-accent underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
               >
-                <Mail size={14} />
+                <Mail size={14} className="shrink-0" aria-hidden="true" />
                 {profile.email}
               </a>
             )}
@@ -114,24 +99,23 @@ export function AboutDialog({ onClose }: AboutDialogProps) {
         )}
 
         <section className="border-t border-border pt-5">
-          <h4 className="text-sm font-semibold text-foreground">About this project</h4>
-          <p className="mt-2 text-sm leading-relaxed text-muted">{projectIntro}</p>
+          <h4 className="text-sm font-semibold text-foreground">Unggah, proses, dan tonton</h4>
+          <p className="mt-2 text-sm leading-relaxed text-muted">
+            Video diunggah langsung ke penyimpanan melalui URL bertanda tangan, lalu diproses
+            menjadi HLS dengan beberapa pilihan resolusi sesuai sumber. Saat diputar, kualitas
+            menyesuaikan koneksi penonton dan juga dapat dipilih secara manual.
+          </p>
         </section>
 
         <section className="border-t border-border pt-5">
-          <h4 className="text-sm font-semibold text-foreground">Tech stack</h4>
-          <div className="mt-3 space-y-3">
-            {filledGroups.map((group) => (
+          <h4 className="text-sm font-semibold text-foreground">Teknologi</h4>
+          <div className="mt-3 space-y-4">
+            {techStack.map((group) => (
               <div key={group.category}>
-                <p className="text-xs font-medium uppercase tracking-wide text-muted">
-                  {group.category}
-                </p>
-                <div className="mt-1.5 flex flex-wrap gap-1.5">
+                <p className="text-sm font-medium text-foreground">{group.category}</p>
+                <div className="mt-1 flex flex-wrap gap-x-3 gap-y-1">
                   {group.items.map((item) => (
-                    <span
-                      key={item}
-                      className="rounded-full border border-border bg-surface-hover/50 px-2.5 py-1 text-xs text-foreground"
-                    >
+                    <span key={item} className="text-sm text-muted">
                       {item}
                     </span>
                   ))}

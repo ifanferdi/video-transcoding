@@ -2,31 +2,28 @@
 
 import type { ListResponse, Progress, ProgressEvent, VideoStatus } from "@/domain/video.types";
 import { useQueryClient } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 type Tracked = { id: number; status: VideoStatus };
+type OrderedEvent = ProgressEvent & { dispatchId: number; revision: number; sequence: number };
+type EventWatermark = { ordered?: OrderedEvent; latest: ProgressEvent };
 
 const ACTIVE_STATUSES: VideoStatus[] = ["queued", "processing", "finishing"];
-
-const REFETCH_DEBOUNCE_MS = 500;
 
 export function useProgress(videos: Tracked[]) {
   const queryClient = useQueryClient();
   const [progress, setProgress] = useState<Record<number, Progress>>({});
-  // const refetchTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const latestEvents = useRef<Record<number, EventWatermark>>({});
   const hasActiveJob = videos.some((video) => ACTIVE_STATUSES.includes(video.status));
-
-  // useEffect(
-  //   () => () => {
-  //     if (refetchTimer.current) clearTimeout(refetchTimer.current);
-  //   },
-  //   [],
-  // );
 
   useEffect(() => {
     if (!hasActiveJob) return;
 
     const source = new EventSource("/api/videos/progress");
+    const refresh = () => { void queryClient.invalidateQueries({ queryKey: ["videos"] }); };
+    source.onopen = refresh;
+    // A final event can be missed, or finishing may precede persistence of ready.
+    const timer = setInterval(refresh, 5000);
     source.onmessage = (event) => {
       let payload: ProgressEvent;
       try {
@@ -34,12 +31,44 @@ export function useProgress(videos: Tracked[]) {
       } catch {
         return; // event rusak — lanjut ke event berikutnya
       }
-      if (payload.isThumbnailReady) queryClient.invalidateQueries({ queryKey: ["videos"] });
+      const previous = latestEvents.current[payload.id];
+      const hasOrder = payload.dispatchId !== undefined && payload.revision !== undefined && payload.sequence !== undefined;
+      if (previous) {
+        if (!hasOrder || previous.latest !== previous.ordered) {
+          if (new Date(payload.updatedAt).getTime() < new Date(previous.latest.updatedAt).getTime()) return;
+        }
+        if (hasOrder && previous.ordered) {
+          const order = payload.dispatchId! - previous.ordered.dispatchId ||
+            payload.revision! - previous.ordered.revision ||
+            (payload.attempt ?? 0) - (previous.ordered.attempt ?? 0) ||
+            payload.sequence! - previous.ordered.sequence;
+          if (order <= 0) return;
+        }
+      }
+      const stage = payload.status;
+      const persisted = queryClient.getQueryData<ListResponse>(["videos"])?.data.find((video) => video.id === payload.id);
+      if (persisted && ["ready", "failed"].includes(persisted.status) && ACTIVE_STATUSES.includes(stage)) {
+        refresh();
+        return;
+      }
+
+      if (hasOrder) {
+        latestEvents.current[payload.id] = { ordered: payload as OrderedEvent, latest: payload };
+      } else {
+        latestEvents.current[payload.id] = { ordered: previous?.ordered, latest: payload };
+      }
+
+      if (stage === "ready") {
+        setProgress((prev) => { const next = { ...prev }; delete next[payload.id]; return next; });
+        refresh();
+        return;
+      }
+
 
       setProgress((prev) => ({
         ...prev,
         [payload.id]: {
-          stage: payload.status,
+          stage,
           percent: Math.min(payload.percent, 100),
         },
       }));
@@ -58,23 +87,19 @@ export function useProgress(videos: Tracked[]) {
             prev && {
               ...prev,
               data: prev.data.map((video) =>
-                video.id === payload.id ? { ...video, status: "finishing" } : video,
+                video.id === payload.id && video.status !== "ready"
+                  ? { ...video, status: "finishing" }
+                  : video,
               ),
             },
         );
-        // if (refetchTimer.current) clearTimeout(refetchTimer.current);
         if (payload.percent >= 100) {
-          // refetchTimer.current = setTimeout(() => {
-          queryClient.invalidateQueries({ queryKey: ["videos"] });
-          console.log("eaeae");
-
-          // }, REFETCH_DEBOUNCE_MS);
-          return () => source.close();
+          refresh();
         }
       }
     };
 
-    return () => source.close();
+    return () => { clearInterval(timer); source.close(); };
   }, [hasActiveJob, queryClient]);
 
   return progress;

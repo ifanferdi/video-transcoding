@@ -47,3 +47,5 @@ docs/*.md
 
 # idea
 .idea
+
+.agents

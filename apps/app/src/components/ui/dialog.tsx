@@ -50,20 +50,20 @@ export function Dialog({
     <dialog
       ref={ref}
       aria-labelledby={titleId}
-      // `cancel` = tombol Escape; dicegah selama dialog tidak boleh ditutup.
       onCancel={(event) => {
-        if (!dismissible) event.preventDefault();
+        event.preventDefault();
+        if (dismissible) onClose();
       }}
       onClose={onClose}
       onClick={(event) => {
         if (dismissible && event.target === ref.current) onClose();
       }}
       className={cn(
-        "m-auto w-[calc(100%-2rem)] rounded-2xl border border-border bg-surface text-foreground shadow-2xl backdrop:bg-black/70",
+        "m-auto w-[calc(100%-3rem)] rounded-xl border border-border bg-surface text-foreground shadow-2xl backdrop:bg-slate-950/45",
         className,
       )}
     >
-      <div className="p-6">
+      <div className="p-5 sm:p-7">
         <div className="flex items-center justify-between gap-4">
           <h2 id={titleId} className="text-lg font-semibold">
             {title}
@@ -71,7 +71,7 @@ export function Dialog({
           <Button
             variant="ghost"
             size="icon"
-            aria-label="Close"
+            aria-label="Tutup dialog"
             onClick={onClose}
             disabled={!dismissible}
           >

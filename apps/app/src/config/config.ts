@@ -1,9 +1,6 @@
 /** Origin backend. Wajib `NEXT_PUBLIC_*` karena dipakai dari browser. */
 export const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8100";
 
-/** Batas ukuran upload single-part (500MB). */
-export const UPLOAD_SINGLE_MAX_SIZE = 500 * 1024 * 1024;
-
 // --- server-only ---
 
 /** Secret gate fitur tulis; kosong → gate selalu terkunci (fail closed). */

@@ -22,40 +22,65 @@ export function UnlockDialog({ onClose, onUnlocked }: UnlockDialogProps) {
     setPending(true);
     setError(null);
 
-    const { ok } = await unlockSession(key);
-    if (!ok) {
-      setError("Invalid key.");
+    try {
+      const { ok } = await unlockSession(key);
+      if (!ok) {
+        setError("Kunci akses tidak sesuai. Coba lagi.");
+        return;
+      }
+      onUnlocked();
+      onClose();
+    } catch {
+      setError("Akses belum dapat dibuka. Silakan coba lagi.");
+    } finally {
       setPending(false);
-      return;
     }
-
-    onUnlocked();
-    onClose();
   };
 
   return (
-    <Dialog open onClose={onClose} title="Unlock" className="max-w-md" initialFocus={inputRef}>
+    <Dialog
+      open
+      onClose={onClose}
+      title="Buka akses"
+      className="max-w-md"
+      initialFocus={inputRef}
+      dismissible={!pending}
+    >
       <form onSubmit={submit} className="mt-4">
-        <p className="text-sm text-muted">Enter the key to enable uploading and deleting videos.</p>
-        <p className="mt-2 text-xs text-muted">
-          Need the key? Contact the <strong>admin</strong> to request access to all features.
+        <p className="text-sm text-muted">
+          Masukkan kunci akses untuk mengunggah dan menghapus video.
         </p>
+        <p className="mt-2 text-sm leading-relaxed text-muted">
+          Video dapat ditonton tanpa kunci. Hubungi admin jika Anda memerlukan akses untuk mengelola
+          video.
+        </p>
+        <label htmlFor="unlock-key" className="mt-5 block text-sm font-medium text-foreground">
+          Kunci akses
+        </label>
         <Input
+          id="unlock-key"
+          required
+          aria-invalid={Boolean(error)}
+          aria-describedby={error ? "unlock-error" : undefined}
           ref={inputRef}
           type="password"
           value={key}
           onChange={(e) => setKey(e.target.value)}
           disabled={pending}
-          aria-label="Unlock key"
-          className="mt-3"
+          autoComplete="off"
+          className="mt-2"
         />
-        {error && <p className="mt-3 text-sm text-status-failed-text">{error}</p>}
-        <div className="mt-6 flex justify-end gap-2">
+        {error && (
+          <p id="unlock-error" role="alert" className="mt-3 text-sm text-status-failed-text">
+            {error}
+          </p>
+        )}
+        <div className="mt-6 flex flex-col-reverse gap-2 border-t border-border pt-4 sm:flex-row sm:justify-end">
           <Button type="button" variant="outline" onClick={onClose} disabled={pending}>
-            Cancel
+            Batal
           </Button>
-          <Button type="submit" disabled={pending} className="font-semibold">
-            {pending ? "Unlocking…" : "Unlock"}
+          <Button type="submit" disabled={pending || !key.trim()}>
+            {pending ? "Membuka akses…" : "Buka akses"}
           </Button>
         </div>
       </form>

@@ -39,10 +39,14 @@ export type PresignResponse = Video & { upload: Upload };
 
 export interface ProgressEvent {
   id: number;
-  status: ProgressStage;
+  status: ProgressStage | "ready";
   percent: number;
   updatedAt: string;
   isThumbnailReady?: boolean;
+  dispatchId?: number;
+  revision?: number;
+  attempt?: number;
+  sequence?: number;
 }
 
 export interface Progress {

@@ -5,7 +5,7 @@ import { VideoLibrary } from "./_components/video-library";
 
 export default function Home() {
   return (
-    <div className="mx-auto w-full max-w-[108rem] px-4 py-8 sm:px-6">
+    <div className="mx-auto w-full max-w-[1440px] px-4 py-6 sm:px-8 sm:py-8 lg:px-12">
       <Suspense fallback={<LibrarySkeleton />}>
         <LibraryData />
       </Suspense>
@@ -31,8 +31,8 @@ function LibrarySkeleton() {
   return (
     <div
       aria-busy="true"
-      aria-label="Loading videos"
-      className="mt-8 grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-4 lg:gap-5"
+      aria-label="Memuat video"
+      className="mt-12 grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4"
     >
       {Array.from({ length: 4 }, (_, i) => (
         <div
