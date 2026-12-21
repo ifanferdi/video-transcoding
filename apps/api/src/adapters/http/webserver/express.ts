@@ -3,23 +3,16 @@ import ErrorHandler from '@/adapters/http/webserver/error-handler';
 import RouteNotFoundHandler from '@/adapters/http/webserver/route-not-found-handler';
 import config from '@/config/config';
 import { Controllers } from '@/domain/adapters/controller.interface';
-import { UseCases } from '@/domain/use-cases/use-case.interface';
-import BullMqRepository from '@/repositories/bullmq/bullmq-repository';
 import { createBullBoard } from '@bull-board/api';
 import { BullMQAdapter } from '@bull-board/api/bullMQAdapter';
 import { ExpressAdapter } from '@bull-board/express';
+import { Queue } from 'bullmq';
 import cors from 'cors';
 import { default as express, Express } from 'express';
 import morgan from 'morgan';
 import { dashboardAuth } from './dashboard-auth';
 
-export default function routes(
-  app: Express,
-  controllers: Controllers,
-  useCases: UseCases,
-  bullMqRepository: BullMqRepository,
-) {
-  void useCases;
+export default function routes(app: Express, controllers: Controllers, queues: Queue[]) {
   app.use(express.json());
   app.use(express.urlencoded({ extended: true }));
   app.use(morgan('dev'));
@@ -38,10 +31,7 @@ export default function routes(
   serverAdapter.setBasePath('/admin/queues');
 
   createBullBoard({
-    queues: [
-      new BullMQAdapter(bullMqRepository.getQueue('transcode.jobs')!),
-      new BullMQAdapter(bullMqRepository.getQueue('delete.jobs')!),
-    ],
+    queues: queues.map((queue) => new BullMQAdapter(queue)),
     serverAdapter,
   });
 

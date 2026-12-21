@@ -1,5 +1,5 @@
+import { CleanupStorage } from '@/domain/repositories/deferred-cleanup.interface';
 import { sourceKeyToOutputPrefix } from '@/helpers/common.helper';
-import S3StorageRepository from '@/repositories/filesystem/s3-storage-repository';
 import BaseUseCase from '@/use-cases/_base-use-case';
 
 export interface DeleteVideoJobMessage {
@@ -13,7 +13,7 @@ export interface DeleteVideoJobMessage {
  * Error sengaja tidak ditelan → pemanggil bisa retry / melaporkan ke client.
  */
 export async function deleteVideoObjects(
-  storage: S3StorageRepository,
+  storage: CleanupStorage,
   { sourceKey }: DeleteVideoJobMessage,
 ) {
   const outputPrefix = sourceKeyToOutputPrefix(sourceKey);
