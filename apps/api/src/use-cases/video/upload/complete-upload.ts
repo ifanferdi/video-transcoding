@@ -8,6 +8,8 @@ import { VideoStatus } from '@/infrastructure/database/prisma/generated/enums';
 import BaseUseCase from '@/use-cases/_base-use-case';
 export interface TranscodeJobMessage {
   id: number;
+  dispatchId: number;
+  revision: number;
 }
 
 export default class CompleteUpload extends BaseUseCase {
@@ -15,7 +17,9 @@ export default class CompleteUpload extends BaseUseCase {
     const video = await this.repositories.videoRepository.findOne({ id });
     if (!video) throw new ErrorNotFound('Video not found.');
 
-    if (video.status === VideoStatus.processing || video.status === VideoStatus.ready)
+    if (video.status === VideoStatus.queued || video.status === VideoStatus.processing || video.status === VideoStatus.ready) return video;
+
+    if (video.status !== VideoStatus.uploading && video.status !== VideoStatus.failed)
       throw new ErrorBadRequest(`Video already ${video.status}.`);
 
     const sourceKey = video.sourceKey;
@@ -25,24 +29,15 @@ export default class CompleteUpload extends BaseUseCase {
     if (!isExist)
       throw new ErrorBadRequest('Source file not found in storage. Upload not complete.');
 
-    const bullmqRepository = this.repositories.tools.bullmqRepository;
-    if (!bullmqRepository)
-      throw new ErrorBadRequest('Queue unavailable. Transcoding not configured.');
-
     const { duration, maxQuality } = await this.inspectSource(sourceKey);
 
     // simpan metadata dulu supaya worker langsung membaca nilai final,
     // bukan hasil balapan dengan enqueue job
-    const updated = await this.repositories.videoRepository.update({
-      id,
-      status: VideoStatus.queued,
-      duration,
-      maxQuality,
-      error: null,
-    });
-
-    await bullmqRepository.publishJob<TranscodeJobMessage>('transcode.jobs', { id });
-
+    await this.repositories.videoRepository.claimTranscode(id, duration, maxQuality);
+    const updated = await this.repositories.videoRepository.findOne({ id });
+    if (!updated) throw new ErrorNotFound('Video not found.');
+    if (updated.status !== VideoStatus.queued && updated.status !== VideoStatus.processing && updated.status !== VideoStatus.ready)
+      throw new ErrorBadRequest(`Video is ${updated.status}.`);
     return updated;
   }
 

@@ -21,6 +21,7 @@ export interface TranscodeOptions {
 
 export interface TranscodeJobPayload {
   id: number;
+  jobScope: string;
   sourceKey: string;
   outputPrefix: string;
   thumbnailTimestamp: number;
@@ -33,6 +34,7 @@ export enum TrancodingStatus {
   PROCESSING = 'processing',
   FINISHING = 'finishing',
   FAILED = 'failed',
+  READY = 'ready',
 }
 
 export interface JobProgressCallback {

@@ -12,6 +12,10 @@ export interface ProgressEvent {
   percent: number;
   updatedAt: Date;
   isThumbnailReady?: boolean;
+  dispatchId?: number;
+  revision?: number;
+  attempt?: number;
+  sequence?: number;
 }
 
 export const VIDEO_FIELD = VideoScalarFieldEnum;

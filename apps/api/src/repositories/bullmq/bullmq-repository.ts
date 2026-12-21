@@ -14,6 +14,7 @@ export default class BullMqRepository {
     delay = 0 /** miliseconds */,
     removeOnComplete = true,
     removeOnFail = false,
+    jobId?: string,
   ) => {
     const q = this.getQueue(queue);
 
@@ -21,6 +22,7 @@ export default class BullMqRepository {
       delay,
       removeOnComplete,
       removeOnFail,
+      jobId,
       attempts: 3,
       backoff: { type: 'exponential', delay: 5_000 },
     });

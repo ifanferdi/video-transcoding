@@ -47,7 +47,7 @@ export const PresignUploadSchema = z.object({
 });
 
 export const CreateMultipartSchema = PresignUploadSchema.extend({
-  fileSize: NumberSchema.max(config.storage.video.multipartThreshold).int().positive(),
+  fileSize: NumberSchema.max(config.storage.video.multipartMaxSize).int().positive(),
 });
 export const PresignPartSchema = z.object({
   uploadId: StringSchema.min(1),
@@ -59,12 +59,14 @@ export const CompleteMultipartSchema = z.object({
   parts: z
     .array(
       z.object({
-        partNumber: NumberSchema.int().min(1),
+        partNumber: NumberSchema.int().min(1).max(10000),
         etag: StringSchema.min(1),
       }),
     )
     .min(1),
 });
+
+export const AbortMultipartSchema = z.object({ uploadId: StringSchema.min(1) });
 
 export const TriggerTranscodeSchema = z.object({
   uploadId: StringSchema.min(1).optional(),

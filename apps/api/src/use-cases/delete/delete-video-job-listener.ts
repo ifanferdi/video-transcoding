@@ -18,7 +18,7 @@ export async function deleteVideoObjects(
 ) {
   const outputPrefix = sourceKeyToOutputPrefix(sourceKey);
 
-  await storage.deletePrefix(sourceKey);
+  await storage.deleteExact(sourceKey);
   await storage.deletePrefix(`${outputPrefix}/`);
 }
 

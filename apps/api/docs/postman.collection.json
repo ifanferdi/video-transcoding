@@ -304,7 +304,7 @@
               "raw": "{\n  \"filename\": \"sample.mp4\",\n  \"fileType\": \"video\",\n  \"contentType\": \"video/mp4\",\n  \"fileSize\": 1048576\n}"
             },
             "url": "{{baseUrl}}/api/v1/videos/presign",
-            "description": "Buat video record (status=uploading) + presigned PUT URL.\ncontentType: video/mp4 | video/webm | video/quicktime | video/x-matroska\nfileSize max = UPLOAD_SINGLE_MAX_SIZE (default 500MB).\nSetelah ini: PUT binary ke upload.presignUrl dengan header Content-Type sama."
+            "description": "Buat video record (status=uploading) + presigned PUT URL.\nEkstensi yang didukung: mp4, webm, mov, mkv (case-insensitive); ekstensi lain menghasilkan 400.\ncontentType: video/mp4 | video/webm | video/quicktime | video/x-matroska\nfileSize max = UPLOAD_SINGLE_MAX_SIZE (default 500MB).\nSetelah ini: PUT binary ke upload.presignUrl dengan header Content-Type sama."
           },
           "response": [
             {
@@ -674,8 +674,8 @@
                 "value": "text/event-stream"
               }
             ],
-            "url": "{{baseUrl}}/api/v1/videos/progress",
-            "description": "Server-Sent Events (text/event-stream) — GLOBAL untuk semua job transcode yang sedang berjalan (tanpa id).\nSaat connect: kirim snapshot semua job aktif (key Redis `progress:active`), lalu event live via Redis Pub/Sub (aman multi-replica, tanpa sticky session).\nEvent: `data: { id, status, percent, updatedAt }`.\nstatus: preparing | processing | finishing | failed.\nStream TIDAK ditutup server — job selesai hanya berhenti dikirim, koneksi tetap terbuka untuk job berikutnya; tutup dari client.\nHeartbeat: `: heartbeat` setiap 30 detik.\npercent gabungan antar-rendition bisa > 100 → clamp min(percent, 100).\nCatatan: Postman desktop mendukung menampilkan SSE; gunakan curl jika ingin raw."
+            "url": "{{baseUrl}}/api/v1/sse/videos/progress",
+            "description": "Server-Sent Events (text/event-stream) — GLOBAL untuk semua job transcode yang sedang berjalan (tanpa id).\nSaat connect: kirim snapshot semua job aktif (key Redis `progress:active`), lalu event live via Redis Pub/Sub (aman multi-replica, tanpa sticky session).\nEvent: `data: { id, status, percent, updatedAt }`.\nstatus: preparing | processing | finishing | failed.\nStream TIDAK ditutup server — job selesai hanya berhenti dikirim, koneksi tetap terbuka untuk job berikutnya; tutup dari client.\npercent gabungan antar-rendition bisa > 100 → clamp min(percent, 100).\nCatatan: Postman desktop mendukung menampilkan SSE; gunakan curl jika ingin raw."
           },
           "response": [
             {
@@ -688,7 +688,7 @@
                     "value": "text/event-stream"
                   }
                 ],
-                "url": "{{baseUrl}}/api/v1/videos/progress"
+                "url": "{{baseUrl}}/api/v1/sse/videos/progress"
               },
               "status": "OK",
               "code": 200,

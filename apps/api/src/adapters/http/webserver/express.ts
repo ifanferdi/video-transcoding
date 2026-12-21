@@ -11,6 +11,7 @@ import { ExpressAdapter } from '@bull-board/express';
 import cors from 'cors';
 import { default as express, Express } from 'express';
 import morgan from 'morgan';
+import { dashboardAuth } from './dashboard-auth';
 
 export default function routes(
   app: Express,
@@ -44,7 +45,9 @@ export default function routes(
     serverAdapter,
   });
 
-  app.use('/admin/queues', serverAdapter.getRouter());
+  if (process.env.ENABLE_QUEUE_DASHBOARD === 'true') {
+    app.use('/admin/queues', dashboardAuth, serverAdapter.getRouter());
+  }
 
   app.all('*', RouteNotFoundHandler);
 

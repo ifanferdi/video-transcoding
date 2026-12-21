@@ -33,8 +33,61 @@ model Video {
   error              String?     @db.Text
   createdAt          DateTime    @default(now()) @db.Timestamptz
   updatedAt          DateTime    @updatedAt @db.Timestamptz
+  transcodeDispatch  TranscodeDispatch?
 
   @@index([status], map: "videos_status_index")
   @@index([createdAt], map: "videos_created_at_index")
   @@map("videos")
+}
+
+model TerminalProgressOutbox {
+  id          Int      @id @default(autoincrement())
+  videoId     Int
+  dispatchId  Int
+  revision    Int
+  attempt     Int @default(0)
+  percent     Int
+  status      String
+  videoUpdatedAt DateTime @db.Timestamptz
+  createdAt   DateTime @default(now()) @db.Timestamptz
+  deliveredAt DateTime? @db.Timestamptz
+
+  @@index([deliveredAt, id])
+  @@map("terminal_progress_outbox")
+}
+
+model TranscodeDispatch {
+  id          Int      @id @default(autoincrement())
+  videoId     Int      @unique
+  revision    Int      @default(1)
+  attempt     Int      @default(0)
+  completedRevision Int?
+  completedAttempt Int?
+  leaseUntil DateTime? @db.Timestamptz
+  deliveredAt DateTime? @db.Timestamptz
+  video       Video    @relation(fields: [videoId], references: [id], onDelete: Cascade)
+
+  @@map("transcode_dispatches")
+}
+
+model MultipartCleanup {
+  key       String   @id @db.VarChar(500)
+  videoId   Int?
+  uploadId  String?
+  aborted   Boolean  @default(false)
+  expiresAt DateTime @db.Timestamptz
+
+  @@index([expiresAt])
+  @@index([videoId, uploadId])
+  @@map("multipart_cleanup")
+}
+
+model PendingVideoCleanup {
+  sourceKey String @id @db.VarChar(500)
+  createdAt DateTime @default(now()) @db.Timestamptz
+  nextCheckAt DateTime @default(now()) @db.Timestamptz
+  checks Int @default(0)
+
+  @@index([nextCheckAt])
+  @@map("pending_video_cleanup")
 }
