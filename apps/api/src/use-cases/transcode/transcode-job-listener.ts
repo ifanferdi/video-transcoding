@@ -12,7 +12,7 @@ import {
   generateThumbnail,
   getVideoDuration,
   renditionsFromMaxQuality,
-} from '@/helpers/transcode.helper';
+} from '@/helpers/transcode.helper'; 
 import { VideoStatus } from '@/infrastructure/database/prisma/generated/enums';
 import * as fs from 'fs';
 import moment from 'moment';
@@ -75,7 +75,7 @@ export default class TranscodeJobListener extends BaseUseCase {
             return;
           lastProgress = { status, percent, thumbnailKey };
           pendingProgress = pendingProgress.then(() =>
-            this.repositories.videoRepository.recordProgress(id, dispatchId, revision, attempt, status, percent, thumbnailKey ? { id, thumbnailKey } : undefined).then(ok => { if (!ok) leaseLost = true; }).catch((error) =>
+            this.repositories.videoRepository.recordProgress(id, dispatchId, revision, attempt, status, percent, thumbnailKey ? { id, thumbnailKey } : undefined).then(async ok => { if (!ok) leaseLost = true; else await this.publishProgress(id, status, percent, thumbnailKey); }).catch((error) =>
               console.error("Failed to publish progress", error),
             ),
           );
@@ -105,17 +105,20 @@ export default class TranscodeJobListener extends BaseUseCase {
       }
       if (!recorded) { leaseLost = true; throw new Error("Transcode lease lost before completion"); }
       readyCommitted = true;
+      await this.publishProgress(id, TrancodingStatus.READY, 100, result.thumbnailKey).catch(error => console.error('Failed to publish progress', error));
 
     } catch (error) {
       await pendingProgress.catch(() => {});
       if (transcodeCompleted) throw error;
       const message = error instanceof Error ? error.message : String(error);
 
-      await this.repositories.videoRepository.recordProgress(id, dispatchId, revision, attempt, "failed", 0, {
+      const failedRecorded = await this.repositories.videoRepository.recordProgress(id, dispatchId, revision, attempt, "failed", 0, {
         id: id,
         status: VideoStatus.failed,
         error: message,
       });
+
+      if (failedRecorded) await this.publishProgress(id, TrancodingStatus.FAILED, 0).catch(error => console.error('Failed to publish progress', error));
 
       // rethrow → BullMQ menandai job gagal (attempts/backoff menangani retry)
       throw error;
@@ -128,30 +131,13 @@ export default class TranscodeJobListener extends BaseUseCase {
     }
   }
 
-  private async publishProgress(
-    id: number,
-    status: TrancodingStatus,
-    percent: number,
-    thumbnailPath?: string,
-  ) {
-    const payload: ProgressEvent = {
-      id,
-      percent,
-      status,
-      updatedAt: new Date(),
-    };
+  private async publishProgress(id: number, status: ProgressEvent['status'], percent: number, thumbnailPath?: string) {
+    const payload: ProgressEvent = { id, percent, status, updatedAt: new Date() };
     if (thumbnailPath) payload.isThumbnailReady = true;
-
     const message = JSON.stringify(payload);
     const redis = this.repositories.tools.redisRepository;
-
-    // hash = daftar job yang sedang berjalan sekaligus snapshot untuk client baru
     await redis.hset(PROGRESS_ACTIVE_KEY, String(id), message, PROGRESS_TTL_SECONDS);
     await redis.publish(PROGRESS_CHANNEL, message);
-  }
-
-  private async clearProgress(id: number) {
-    await this.repositories.tools.redisRepository.hdel(PROGRESS_ACTIVE_KEY, String(id));
   }
 
   private async processTranscodeJob(

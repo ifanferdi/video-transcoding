@@ -91,6 +91,8 @@ test.skipIf(!process.env.DATABASE_URL?.includes('/durable_test') || !process.env
     expect(jobs.filter((job) => job.id === jobId)).toHaveLength(1);
     expect((await prisma.transcodeDispatch.findUniqueOrThrow({ where: { videoId: video.id } })).deliveredAt).not.toBeNull();
     await (await queue.getQueue('transcode.jobs').getJob(jobId))!.remove();
+    // Acknowledged queued jobs are reconciled at a lower cadence.
+    await prisma.transcodeDispatch.update({ where: { id: intent.id }, data: { deliveredAt: new Date(Date.now() - 61000) } });
     await new TranscodeDispatcher(queue).flush();
     expect(await queue.getQueue('transcode.jobs').getJob(jobId)).toBeDefined();
   } finally {
@@ -98,4 +100,55 @@ test.skipIf(!process.env.DATABASE_URL?.includes('/durable_test') || !process.env
     await queue.close();
     await prisma.video.delete({ where: { id: video.id } });
   }
+});
+
+test.skipIf(!process.env.DATABASE_URL?.includes('/durable_test'))('dispatcher skips healthy leases but recovers expired processing and stale queued jobs', async () => {
+  const suffix = crypto.randomUUID();
+  const videos = await Promise.all(['healthy', 'expired', 'queued'].map(title => prisma.video.create({ data: { title, sourceKey: `fixture/${suffix}/${title}` } })));
+  const repo = new VideoRepository();
+  const calls: number[] = [];
+  try {
+    for (const video of videos) await repo.claimTranscode(video.id, 10, '360p');
+    const dispatches = await Promise.all(videos.map(video => prisma.transcodeDispatch.findUniqueOrThrow({ where: { videoId: video.id } })));
+    await prisma.video.updateMany({ where: { id: { in: [videos[0].id, videos[1].id] } }, data: { status: 'processing' } });
+    await prisma.transcodeDispatch.update({ where: { id: dispatches[0].id }, data: { leaseUntil: new Date(Date.now() + 60000) } });
+    await prisma.transcodeDispatch.update({ where: { id: dispatches[1].id }, data: { leaseUntil: new Date(Date.now() - 60000) } });
+    await prisma.transcodeDispatch.update({ where: { id: dispatches[2].id }, data: { deliveredAt: new Date(Date.now() - 61000) } });
+    const queue = { publishJob: async (_name: string, payload: {id: number}) => { calls.push(payload.id); return { getState: async () => 'waiting' }; } };
+    await new TranscodeDispatcher(queue as any).flush();
+    expect(calls.sort()).toEqual([videos[1].id, videos[2].id].sort());
+  } finally { await prisma.video.deleteMany({ where: { id: { in: videos.map(v => v.id) } } }); }
+});
+
+test.skipIf(!process.env.DATABASE_URL?.includes('/durable_test'))('newly queued dispatch is not delayed behind acknowledged backlog', async () => {
+  const suffix = crypto.randomUUID();
+  const prefix = `fixture/priority/${suffix}/`;
+  try {
+    const backlog = await prisma.video.createManyAndReturn({ data: Array.from({ length: 120 }, (_, i) => ({ title: `backlog ${i}`, sourceKey: `${prefix}${i}`, status: 'queued' as const })) });
+    await prisma.transcodeDispatch.createMany({ data: backlog.map(v => ({ videoId: v.id, deliveredAt: new Date() })) });
+    const next = await prisma.video.create({ data: { title: 'new', sourceKey: `${prefix}new` } });
+    await new VideoRepository().claimTranscode(next.id, 10, '360p');
+    const calls: number[] = [];
+    const queue = { publishJob: async (_name: string, payload: {id: number}) => { calls.push(payload.id); return { getState: async () => 'waiting' }; } };
+    await new TranscodeDispatcher(queue as any).flush();
+    expect(calls).toContain(next.id);
+    expect(calls.filter(id => backlog.some(v => v.id === id))).toHaveLength(0);
+  } finally { await prisma.video.deleteMany({ where: { sourceKey: { startsWith: prefix } } }); }
+});
+
+test.skipIf(!process.env.DATABASE_URL?.includes('/durable_test'))('expired lease pagination preserves PostgreSQL microseconds across flushes', async () => {
+  const prefix = `fixture/microseconds/${crypto.randomUUID()}/`;
+  try {
+    const videos = await prisma.video.createManyAndReturn({ data: Array.from({ length: 51 }, (_, i) => ({ title: `expired ${i}`, sourceKey: `${prefix}${i}`, status: 'processing' as const })) });
+    await prisma.transcodeDispatch.createMany({ data: videos.map(v => ({ videoId: v.id })) });
+    const ids = videos.map(v => v.id);
+    await prisma.$executeRaw`UPDATE transcode_dispatches SET "leaseUntil" = date_trunc('second', statement_timestamp()) - interval '1 minute' + interval '123456 microseconds' WHERE "videoId" = ANY(${ids}::int[])`;
+    const calls: number[] = [];
+    const queue = { publishJob: async (_name: string, payload: { id: number }) => { calls.push(payload.id); return { getState: async () => 'waiting' }; } };
+    const dispatcher = new TranscodeDispatcher(queue as any);
+    await dispatcher.flush();
+    expect(calls).toHaveLength(50);
+    await dispatcher.flush();
+    expect(new Set(calls).size).toBe(51);
+  } finally { await prisma.video.deleteMany({ where: { sourceKey: { startsWith: prefix } } }); }
 });
