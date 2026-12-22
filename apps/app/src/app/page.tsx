@@ -5,7 +5,7 @@ import { VideoLibrary } from "./_components/video-library";
 
 export default function Home() {
   return (
-    <div className="mx-auto w-full max-w-[1440px] px-4 py-6 sm:px-8 sm:py-8 lg:px-12">
+    <div className="mx-auto w-full max-w-360 px-4 py-6 sm:px-8 sm:py-8 lg:px-12">
       <Suspense fallback={<LibrarySkeleton />}>
         <LibraryData />
       </Suspense>

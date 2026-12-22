@@ -1,19 +1,21 @@
 "use server";
 
-import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
-import { cookies } from "next/headers";
 import { IS_PRODUCTION, UPLOAD_KEY_TTL, UPLOAD_SECRET } from "@/config/config";
-import { ListParams, PresignInput } from "@/features/videos/api";
 import * as api from "@/features/videos/api";
+import { ListParams, PresignInput } from "@/features/videos/api";
+import { cookies } from "next/headers";
+import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 
 const COOKIE_NAME = "write_session";
 const MAX_KEY_LENGTH = 256;
-const sessionTTL = Number.isSafeInteger(UPLOAD_KEY_TTL) && UPLOAD_KEY_TTL > 0 ? UPLOAD_KEY_TTL : 3600;
+const sessionTTL =
+  Number.isSafeInteger(UPLOAD_KEY_TTL) && UPLOAD_KEY_TTL > 0 ? UPLOAD_KEY_TTL : 3600;
 function signSession(payload: string): string {
   return createHmac("sha256", UPLOAD_SECRET).update(`operator-session:${payload}`).digest("hex");
 }
 async function requireSession() {
-  if (!(await isSessionUnlocked())) throw new Error("Session expired or locked. Unlock access again.");
+  if (!(await isSessionUnlocked()))
+    throw new Error("Session expired or locked. Unlock access again.");
 }
 
 /**
@@ -31,11 +33,7 @@ function isValidKey(key: string): boolean {
 }
 
 export async function unlockSession(key: unknown): Promise<{ ok: boolean }> {
-  if (
-    typeof key !== "string" ||
-    key.length === 0 ||
-    key.length > MAX_KEY_LENGTH
-  ) {
+  if (typeof key !== "string" || key.length === 0 || key.length > MAX_KEY_LENGTH) {
     return { ok: false };
   }
   if (!isValidKey(key)) return { ok: false };
@@ -64,7 +62,8 @@ export async function getSessionStatus(): Promise<{ unlocked: boolean; remaining
   const token = store.get(COOKIE_NAME)?.value;
   const match = token?.match(/^v1\.(\d+)\.([a-f0-9]{64})\.([a-f0-9]{64})$/);
   const expiresAt = match ? Number(match[1]) : 0;
-  if (!UPLOAD_SECRET || !match || !Number.isSafeInteger(expiresAt) || expiresAt <= Date.now()) return { unlocked: false, remainingMs: 0 };
+  if (!UPLOAD_SECRET || !match || !Number.isSafeInteger(expiresAt) || expiresAt <= Date.now())
+    return { unlocked: false, remainingMs: 0 };
   const expected = Buffer.from(signSession(`v1.${match[1]}.${match[2]}`), "hex");
   const actual = Buffer.from(match[3], "hex");
   if (!timingSafeEqual(expected, actual)) return { unlocked: false, remainingMs: 0 };
@@ -108,7 +107,11 @@ export async function presignPartsAction(id: number, uploadId: string, partNumbe
   }
 }
 
-export async function completeMultipartAction(id: number, uploadId: string, parts: api.UploadedPart[]) {
+export async function completeMultipartAction(
+  id: number,
+  uploadId: string,
+  parts: api.UploadedPart[],
+) {
   await requireSession();
   try {
     await api.completeMultipart(id, uploadId, parts);
@@ -147,7 +150,9 @@ export async function uploadCompleteAction(id: number) {
   }
 }
 
-export async function deleteVideoAction(id: number): Promise<{ ok: true; pendingCleanup: boolean } | { ok: false; message: string }> {
+export async function deleteVideoAction(
+  id: number,
+): Promise<{ ok: true; pendingCleanup: boolean } | { ok: false; message: string }> {
   await requireSession();
   try {
     const result = await api.deleteVideo(id);
