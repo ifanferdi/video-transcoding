@@ -18,7 +18,7 @@ export default class GenerateMultipartPresignUrl extends BaseUseCase {
   async execute(body: CreateMultipartDto) {
     const { filename: title, fileSize, contentType, thumbnailTimestamp } = body;
     const chunkSize = config.video.multipartChunkSize;
-    const totalParts = Math.ceil(fileSize / chunkSize);
+    const totalParts = Math.ceil(fileSize / chunkSize);    
     if (!Number.isSafeInteger(totalParts) || totalParts < 1 || totalParts > 10000) {
       throw new ErrorBadRequest('Invalid multipart part count.');
     }

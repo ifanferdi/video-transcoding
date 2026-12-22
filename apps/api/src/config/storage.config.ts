@@ -1,7 +1,8 @@
+import { parseMultipartChunkSize } from './multipart-chunk-size';
 import { validatePublicStorageOrigin } from './public-storage-origin';
 
 const MULTIPART_THRESHOLD = Number(process.env.UPLOAD_MULTIPART_THRESHOLD) || 100 * 1024 * 1024;
-const MULTIPART_CHUNK_SIZE = Number(process.env.UPLOAD_MULTIPART_CHUNK_SIZE) || 10 * 1024 * 1024;
+const MULTIPART_CHUNK_SIZE = parseMultipartChunkSize(process.env.UPLOAD_MULTIPART_CHUNK_SIZE);
 const MULTIPART_MAX_SIZE = Number(process.env.UPLOAD_MULTIPART_MAX_SIZE) || 1024 * 1024 * 1024;
 
 export default {
@@ -24,7 +25,13 @@ export default {
     // endpoint publik — dipakai saat menandatangani URL agar bisa diakses client dari luar
     // (di Docker: internal `http://minio:9000`, publik `http://localhost:9000`)
     publicEndpoint:
-      validatePublicStorageOrigin(process.env.APP_ENV, process.env.S3_PUBLIC_ENDPOINT, process.env.NODE_ENV) || process.env.S3_ENDPOINT || 'http://localhost:9000',
+      validatePublicStorageOrigin(
+        process.env.APP_ENV,
+        process.env.S3_PUBLIC_ENDPOINT,
+        process.env.NODE_ENV,
+      ) ||
+      process.env.S3_ENDPOINT ||
+      'http://localhost:9000',
     forcePathStyle: true,
     bucket: process.env.S3_BUCKET || 'videos',
   },
