@@ -1,22 +1,25 @@
 import { ErrorBadRequest, ErrorNotFound } from '@/helpers/error.helper';
 import BaseUseCase from '@/use-cases/_base-use-case';
 import { CompleteMultipartDto } from '@/validations/video-validation';
-/**
- * Fase 5 — Complete multipart upload.
- * Flow: validasi session → completeMultipartUpload ke S3 → verifikasi file ada.
- * Status video tetap `uploading` sampai client trigger transcode.
- */
+import { Repositories } from '@/domain/repositories/repositories.interface';
+import CompleteUpload from './complete-upload';
+
 export default class CompleteMultipartUpload extends BaseUseCase {
-  async execute(id: number, body: CompleteMultipartDto) {
-    const result = await this.repositories.videoRepository.withLockedVideo(id, async (video) => {
-      if (video.status !== 'uploading') throw new ErrorBadRequest('Video is not uploading.');
-      return this.executeLocked(id, body);
-    });
-    if (!result) throw new ErrorNotFound('Video not found.');
-    return result;
+  constructor(repositories: Repositories, private readonly completeUpload: CompleteUpload) {
+    super(repositories);
   }
 
-  private async executeLocked(id: number, body: CompleteMultipartDto) {
+  async execute(id: number, body: CompleteMultipartDto) {
+    const result = await this.repositories.videoRepository.withLockedVideo(id, async (video) => {
+      if (!['uploading', 'queued', 'processing', 'ready', 'failed'].includes(video.status))
+        throw new ErrorBadRequest('Video cannot be completed.');
+      return this.executeLocked(id, body, video.status === 'uploading');
+    });
+    if (!result) throw new ErrorNotFound('Video not found.');
+    return { video: await this.completeUpload.execute(id) };
+  }
+
+  private async executeLocked(id: number, body: CompleteMultipartDto, uploading: boolean) {
     const { uploadId, parts } = body;
 
     const session = await this.getMultipartSession(uploadId);
@@ -35,7 +38,7 @@ export default class CompleteMultipartUpload extends BaseUseCase {
       throw new ErrorBadRequest('Parts must include each upload part exactly once.');
 
     // A retry after a lost completion response may find the finished object already present.
-    if (!(await this.repositories.tools.storageRepository.isExist(session.key))) {
+    if (!(await this.repositories.tools.storageRepository.isExist(session.key)) && uploading) {
       try {
         await this.repositories.tools.storageRepository.completeMultipartUpload(
           session.key,

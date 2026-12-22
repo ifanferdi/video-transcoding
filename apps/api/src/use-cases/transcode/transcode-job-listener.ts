@@ -28,107 +28,47 @@ const PROGRESS_ACTIVE_KEY = config.redis.progressActiveKey;
 const PROGRESS_TTL_SECONDS = config.redis.ttlSeconds;
 
 export default class TranscodeJobListener extends BaseUseCase {
-  async execute({ id, dispatchId, revision }: TranscodeJobMessage) {
-    const attempt = await this.repositories.videoRepository.claimDispatch(id, dispatchId, revision);
-    if (attempt === 0) return;
-    if (attempt === null) throw new Error('Transcode dispatch is not claimable; retry later');
-    let leaseLost = false;
-    let attemptOutputPrefix: string | undefined;
-    let readyCommitted = false;
-    let heartbeatPending: Promise<void> | undefined;
-    const heartbeat = setInterval(() => {
-      if (!heartbeatPending) heartbeatPending = this.repositories.videoRepository.renewDispatch(dispatchId, revision, attempt)
-        .then(ok => { if (!ok) leaseLost = true; }).catch(() => { leaseLost = true; })
-        .finally(() => { heartbeatPending = undefined; });
-    }, 3000);
+  async execute({ id }: TranscodeJobMessage) {
+    const video = await this.repositories.videoRepository.findOne({ id });
+    if (!video || video.status === VideoStatus.ready || video.status === VideoStatus.uploading) return;
+    if (!(await this.repositories.videoRepository.markTranscodeProcessing(id))) return;
+
     let pendingProgress = Promise.resolve();
-    let transcodeCompleted = false;
+    let lastProgress: { status: TrancodingStatus; percent: number; thumbnailKey?: string } | undefined;
+    let result: { masterPlaylistKey: string; thumbnailKey: string };
     try {
-      const video = await this.repositories.videoRepository.findOne({ id });
-      if (!video) throw 'Video not found.';
-
-
-
-      const sourceKey = video.sourceKey;
-      const outputPrefix = `${sourceKeyToOutputPrefix(sourceKey)}/generation-${dispatchId}-${revision}-${attempt}`;
-      attemptOutputPrefix = outputPrefix;
-      const thumbnailTimestamp = video.thumbnailTimestamp ?? DEFAULT_THUMBNAIL_TIMESTAMP;
-      let lastProgress:
-        { status: TrancodingStatus; percent: number; thumbnailKey?: string } | undefined;
-      const result = await this.processTranscodeJob(
-        {
-          id,
-          sourceKey,
-          outputPrefix,
-          jobScope: `${dispatchId}-${revision}-${attempt}`,
-          thumbnailTimestamp,
-          duration: video.duration ?? undefined,
-          maxQuality: video.maxQuality ?? undefined,
-        },
-        (status, percent, thumbnailKey) => {
-          if (leaseLost || !Number.isInteger(percent)) return;
-          if (
-            lastProgress?.status === status &&
-            lastProgress.percent === percent &&
-            (!thumbnailKey || lastProgress.thumbnailKey === thumbnailKey)
-          )
-            return;
-          lastProgress = { status, percent, thumbnailKey };
-          pendingProgress = pendingProgress.then(() =>
-            this.repositories.videoRepository.recordProgress(id, dispatchId, revision, attempt, status, percent, thumbnailKey ? { id, thumbnailKey } : undefined).then(async ok => { if (!ok) leaseLost = true; else await this.publishProgress(id, status, percent, thumbnailKey); }).catch((error) =>
-              console.error("Failed to publish progress", error),
-            ),
-          );
-        },
-      );
-
-      await pendingProgress;
-      clearInterval(heartbeat);
-      await heartbeatPending;
-      transcodeCompleted = true;
-      if (leaseLost) throw new Error("Transcode lease lost");
-      let recorded: boolean;
-      try {
-        recorded = await this.repositories.videoRepository.recordProgress(id, dispatchId, revision, attempt, "ready", 100, {
-        id: id,
-        status: VideoStatus.ready,
-        hlsKey: result.masterPlaylistKey,
-        thumbnailKey: result.thumbnailKey,
-        error: null,
-        });
-      } catch (error) {
-        // The database may have committed even when the client lost its response.
-        // Only accept a read-back that identifies this attempt's exact output.
-        const current = await this.repositories.videoRepository.findOne({ id }).catch(() => null);
-        if (current?.status !== VideoStatus.ready || current.hlsKey !== result.masterPlaylistKey || current.thumbnailKey !== result.thumbnailKey) throw error;
-        recorded = true;
-      }
-      if (!recorded) { leaseLost = true; throw new Error("Transcode lease lost before completion"); }
-      readyCommitted = true;
-      await this.publishProgress(id, TrancodingStatus.READY, 100, result.thumbnailKey).catch(error => console.error('Failed to publish progress', error));
-
-    } catch (error) {
-      await pendingProgress.catch(() => {});
-      if (transcodeCompleted) throw error;
-      const message = error instanceof Error ? error.message : String(error);
-
-      const failedRecorded = await this.repositories.videoRepository.recordProgress(id, dispatchId, revision, attempt, "failed", 0, {
-        id: id,
-        status: VideoStatus.failed,
-        error: message,
+      result = await this.processTranscodeJob({
+        id,
+        sourceKey: video.sourceKey,
+        outputPrefix: sourceKeyToOutputPrefix(video.sourceKey),
+        thumbnailTimestamp: video.thumbnailTimestamp ?? DEFAULT_THUMBNAIL_TIMESTAMP,
+        duration: video.duration ?? undefined,
+        maxQuality: video.maxQuality ?? undefined,
+      }, (status, percent, thumbnailKey) => {
+        if (!Number.isInteger(percent)) return;
+        if (lastProgress?.status === status && lastProgress.percent === percent &&
+            (!thumbnailKey || lastProgress.thumbnailKey === thumbnailKey)) return;
+        lastProgress = { status, percent, thumbnailKey };
+        pendingProgress = pendingProgress.then(async () => {
+          if (thumbnailKey) await this.repositories.videoRepository.update({ id, thumbnailKey });
+          await this.publishProgress(id, status, percent, thumbnailKey);
+        }).catch(error => console.error('Failed to publish progress', error));
       });
-
-      if (failedRecorded) await this.publishProgress(id, TrancodingStatus.FAILED, 0).catch(error => console.error('Failed to publish progress', error));
-
-      // rethrow → BullMQ menandai job gagal (attempts/backoff menangani retry)
+      await pendingProgress;
+    } catch (error) {
+      await pendingProgress;
+      const message = error instanceof Error ? error.message : String(error);
+      await this.repositories.videoRepository.update({ id, status: VideoStatus.failed, error: message });
+      await this.publishProgress(id, TrancodingStatus.FAILED, 0).catch(error => console.error('Failed to publish progress', error));
       throw error;
-    } finally {
-      clearInterval(heartbeat);
-      await heartbeatPending;
-      if (leaseLost && !readyCommitted && attemptOutputPrefix) {
-        await this.repositories.tools.storageRepository.deletePrefix(`${attemptOutputPrefix}/`).catch(error => console.error("Failed to clean stale attempt output", error));
-      }
     }
+
+    await this.repositories.videoRepository.update({
+      id, status: VideoStatus.ready, hlsKey: result.masterPlaylistKey,
+      thumbnailKey: result.thumbnailKey, error: null,
+    });
+    await this.publishProgress(id, TrancodingStatus.READY, 100, result.thumbnailKey)
+      .catch(error => console.error('Failed to publish progress', error));
   }
 
   private async publishProgress(id: number, status: ProgressEvent['status'], percent: number, thumbnailPath?: string) {
@@ -136,8 +76,16 @@ export default class TranscodeJobListener extends BaseUseCase {
     if (thumbnailPath) payload.isThumbnailReady = true;
     const message = JSON.stringify(payload);
     const redis = this.repositories.tools.redisRepository;
-    await redis.hset(PROGRESS_ACTIVE_KEY, String(id), message, PROGRESS_TTL_SECONDS);
-    await redis.publish(PROGRESS_CHANNEL, message);
+    if (status === TrancodingStatus.READY || status === TrancodingStatus.FAILED) {
+      try {
+        await redis.publish(PROGRESS_CHANNEL, message);
+      } finally {
+        await redis.hdel(PROGRESS_ACTIVE_KEY, String(id));
+      }
+    } else {
+      await redis.hset(PROGRESS_ACTIVE_KEY, String(id), message, PROGRESS_TTL_SECONDS);
+      await redis.publish(PROGRESS_CHANNEL, message);
+    }
   }
 
   private async processTranscodeJob(
@@ -152,12 +100,9 @@ export default class TranscodeJobListener extends BaseUseCase {
       duration: storedDuration,
       maxQuality,
       deleteSourceAfterDone = false,
-      jobScope,
     } = payload;
 
-    // Gunakan temp directory OS, unik per job (berdasarkan id)
-    // supaya job paralel tidak saling bentrok file-nya.
-    const workDir = path.join(os.tmpdir(), 'transcode-jobs', String(id), jobScope);
+    const workDir = fs.mkdtempSync(path.join(os.tmpdir(), 'transcode-'));
     const sourceLocalPath = path.join(workDir, 'source', path.basename(sourceKey));
     const outputLocalDir = path.join(workDir, 'output');
     const thumbnailFileName = 'thumbnail.jpg';
@@ -195,9 +140,6 @@ export default class TranscodeJobListener extends BaseUseCase {
         fs.readFileSync(thumbnailLocalPath),
         thumbnailKey,
       );
-      // thumbnail update db
-      // Thumbnail metadata is persisted through the fenced progress callback below.
-
       const thumbnailProgressNum = 5;
       onProgress?.(TrancodingStatus.PROCESSING, thumbnailProgressNum, thumbnailKey);
 

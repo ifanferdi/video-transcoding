@@ -20,25 +20,16 @@ interface VideoRepository {
   findOne<T = ResponseVideo>(params: FindByIdVideoDto): Promise<T | null>;
   store<T = ResponseVideo>(data: CreateVideoDto): Promise<T>;
   destroy(id: number): Promise<unknown>;
-  claimTranscode(id: number, duration: number, maxQuality: string): Promise<boolean>;
-  claimDispatch(videoId: number, dispatchId: number, revision: number): Promise<number | null>;
-  renewDispatch(dispatchId: number, revision: number, attempt: number): Promise<boolean>;
-  recordProgress(
-    id: number,
-    dispatchId: number,
-    revision: number,
-    attempt: number,
-    status: string,
-    percent: number,
-    data?: UpdateVideoDto,
-  ): Promise<boolean>;
+  markTranscodeQueued(id: number, duration: number, maxQuality: string): Promise<boolean>;
+  markTranscodeProcessing(id: number): Promise<boolean>;
+  markProcessingFailed(id: number, error: string): Promise<boolean>;
+  update<T = ResponseVideo>(data: UpdateVideoDto): Promise<T>;
   destroyAfterCleanup(
     id: number,
     cleanup: (video: ResponseVideo) => Promise<void>,
     abortKey?: string,
   ): Promise<boolean>;
   withLockedVideo<T>(id: number, action: (video: ResponseVideo) => Promise<T>): Promise<T | null>;
-  findTranscodeDispatch(id: number): Promise<{ id: number; revision: number } | null>;
   findBySourceKey(sourceKey: string): Promise<ResponseVideo | null>;
   putMultipartCleanup(data: {
     key: string;
@@ -97,6 +88,7 @@ interface RedisRepository {
 }
 
 interface BullmqRepository {
+  publishJob<T>(queue: string, data: T, delay?: number, removeOnComplete?: boolean, removeOnFail?: boolean, jobId?: string): Promise<unknown>;
   getQueue(queue: string): {
     getJob(
       id: string,

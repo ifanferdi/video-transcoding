@@ -21,9 +21,9 @@ export default class DeleteVideo extends BaseUseCase {
       if (video.status === VideoStatus.queued || video.status === VideoStatus.processing)
         throw new ErrorConflict(`Video is ${video.status}. Wait for the job to finish before deleting.`);
       if (video.status === VideoStatus.failed) {
-        const intent = await repo.findTranscodeDispatch(id);
-        if (!intent) throw new ErrorConflict('Cannot verify the state of this legacy transcode job.');
-        const job = await this.repositories.tools.bullmqRepository.getQueue('transcode.jobs').getJob(`transcode-${intent.id}-${intent.revision}`);
+        const job = await this.repositories.tools.bullmqRepository
+          .getQueue('transcode.jobs')
+          .getJob(`transcode-video-${id}`);
         if (job) {
           if (await job.getState() !== 'failed') throw new ErrorConflict('The transcode job is still retrying.');
           await job.remove();

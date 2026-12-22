@@ -1,7 +1,7 @@
 {
   "info": {
     "name": "Video Transcoding API",
-    "description": "Collection for /api/v1/videos endpoints.\n\nFlow single PUT:\n1. Presign Upload (status=uploading, dapat upload.presignUrl)\n2. PUT file ke `upload.presignUrl` (di luar API), header Content-Type sama\n3. Trigger Transcode\n4. Get Video (poll status) atau Stream Progress (SSE)\n\nFlow multipart:\n1. Create Multipart (dapat uploadId + presignPartUrls)\n2. PUT tiap part ke `upload.presignUrl` (0-based index → partNumber = i+1)\n3. Complete Multipart (etag dari response header ETag tiap PUT)\n4. Trigger Transcode\n5. Get Video (poll status) atau Stream Progress (SSE)\n\nCatatan: response presign/multipart/transcode mengembalikan field video di root (bukan dibungkus `video`); hanya Complete Multipart yang mengembalikan `{ video }`. Stream Progress bersifat global untuk semua job aktif (tanpa id).",
+    "description": "Collection for /api/v1/videos endpoints.\n\nFlow single PUT:\n1. Presign Upload (status=uploading, dapat upload.presignUrl)\n2. PUT file ke `upload.presignUrl` (di luar API), header Content-Type sama\n3. Trigger Transcode\n4. Get Video (poll status) atau Stream Progress (SSE)\n\nFlow multipart:\n1. Create Multipart (dapat uploadId + presignPartUrls)\n2. PUT tiap part ke `upload.presignUrl` (0-based index → partNumber = i+1)\n3. Complete Multipart (etag dari response header ETag tiap PUT); transcode langsung masuk antrean\n4. Get Video (poll status) atau Stream Progress (SSE)\n\nJika antrean tidak tersedia saat completion, ulangi completion atau Trigger Transcode setelah antrean pulih.\n\nCatatan: response presign/multipart/transcode mengembalikan field video di root (bukan dibungkus `video`); hanya Complete Multipart yang mengembalikan `{ video }`. Stream Progress bersifat global untuk semua job aktif (tanpa id).",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "variable": [
@@ -515,7 +515,7 @@
               "raw": "{\n  \"uploadId\": \"{{uploadId}}\",\n  \"parts\": [\n    { \"partNumber\": 1, \"etag\": \"REPLACE_WITH_ETAG_PART_1\" },\n    { \"partNumber\": 2, \"etag\": \"REPLACE_WITH_ETAG_PART_2\" }\n  ]\n}"
             },
             "url": "{{baseUrl}}/api/v1/videos/{{id}}/multipart/complete",
-            "description": "etag = header ETag dari response PUT tiap part (termasuk tanda kutip jika S3 mengirimnya).\nResponse: `{ video }` (status tetap `uploading` sampai trigger transcode)."
+            "description": "etag = header ETag dari response PUT tiap part (termasuk tanda kutip jika S3 mengirimnya).\nResponse: `{ video }`; transcode langsung masuk antrean setelah upload selesai."
           },
           "response": [
             {
@@ -544,7 +544,7 @@
               ],
               "cookie": [],
               "_postman_previewlanguage": "json",
-              "body": "{\n  \"video\": {\n    \"id\": 2,\n    \"title\": \"large-sample.mp4\",\n    \"status\": \"uploading\",\n    \"sourceKey\": \"videos/source/2026/7a1b2c3d-4e5f-6789-abcd-ef0123456789.mp4\",\n    \"hlsKey\": null,\n    \"thumbnailKey\": null,\n    \"fileSize\": null,\n    \"thumbnailTimestamp\": 10,\n    \"error\": null,\n    \"createdAt\": \"2026-10-08T08:10:00.000Z\",\n    \"updatedAt\": \"2026-10-08T08:12:00.000Z\"\n  }\n}"
+              "body": "{\n  \"video\": {\n    \"id\": 2,\n    \"title\": \"large-sample.mp4\",\n    \"status\": \"queued\",\n    \"sourceKey\": \"videos/source/2026/7a1b2c3d-4e5f-6789-abcd-ef0123456789.mp4\",\n    \"hlsKey\": null,\n    \"thumbnailKey\": null,\n    \"fileSize\": null,\n    \"thumbnailTimestamp\": 10,\n    \"error\": null,\n    \"createdAt\": \"2026-10-08T08:10:00.000Z\",\n    \"updatedAt\": \"2026-10-08T08:12:00.000Z\"\n  }\n}"
             }
           ]
         }

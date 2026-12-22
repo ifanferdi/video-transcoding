@@ -33,25 +33,10 @@ model Video {
   error              String?     @db.Text
   createdAt          DateTime    @default(now()) @db.Timestamptz
   updatedAt          DateTime    @updatedAt @db.Timestamptz
-  transcodeDispatch  TranscodeDispatch?
 
   @@index([status], map: "videos_status_index")
   @@index([createdAt], map: "videos_created_at_index")
   @@map("videos")
-}
-
-model TranscodeDispatch {
-  id          Int      @id @default(autoincrement())
-  videoId     Int      @unique
-  revision    Int      @default(1)
-  attempt     Int      @default(0)
-  completedRevision Int?
-  completedAttempt Int?
-  leaseUntil DateTime? @db.Timestamptz
-  deliveredAt DateTime? @db.Timestamptz
-  video       Video    @relation(fields: [videoId], references: [id], onDelete: Cascade)
-
-  @@map("transcode_dispatches")
 }
 
 model MultipartCleanup {

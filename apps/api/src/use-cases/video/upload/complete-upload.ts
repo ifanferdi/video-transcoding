@@ -8,8 +8,6 @@ import { VideoStatus } from '@/infrastructure/database/prisma/generated/enums';
 import BaseUseCase from '@/use-cases/_base-use-case';
 export interface TranscodeJobMessage {
   id: number;
-  dispatchId: number;
-  revision: number;
 }
 
 export default class CompleteUpload extends BaseUseCase {
@@ -17,27 +15,33 @@ export default class CompleteUpload extends BaseUseCase {
     const video = await this.repositories.videoRepository.findOne({ id });
     if (!video) throw new ErrorNotFound('Video not found.');
 
-    if (video.status === VideoStatus.queued || video.status === VideoStatus.processing || video.status === VideoStatus.ready) return video;
+    if (video.status === VideoStatus.processing || video.status === VideoStatus.ready) return video;
 
-    if (video.status !== VideoStatus.uploading && video.status !== VideoStatus.failed)
-      throw new ErrorBadRequest(`Video already ${video.status}.`);
+    if (video.status !== VideoStatus.queued) {
+      if (video.status !== VideoStatus.uploading && video.status !== VideoStatus.failed)
+        throw new ErrorBadRequest(`Video already ${video.status}.`);
 
-    const sourceKey = video.sourceKey;
+      const sourceKey = video.sourceKey;
+      if (!(await this.repositories.tools.storageRepository.isExist(sourceKey)))
+        throw new ErrorBadRequest('Source file not found in storage. Upload not complete.');
 
-    // pastikan source file benar-benar sudah ter-upload sebelum enqueue
-    const isExist = await this.repositories.tools.storageRepository.isExist(sourceKey);
-    if (!isExist)
-      throw new ErrorBadRequest('Source file not found in storage. Upload not complete.');
+      const { duration, maxQuality } = await this.inspectSource(sourceKey);
+      await this.repositories.videoRepository.markTranscodeQueued(id, duration, maxQuality);
+    }
 
-    const { duration, maxQuality } = await this.inspectSource(sourceKey);
+    const updated = await this.repositories.videoRepository.withLockedVideo(id, async (current) => {
+      if (current.status === VideoStatus.processing || current.status === VideoStatus.ready) return current;
+      if (current.status !== VideoStatus.queued)
+        throw new ErrorBadRequest(`Video is ${current.status}.`);
 
-    // simpan metadata dulu supaya worker langsung membaca nilai final,
-    // bukan hasil balapan dengan enqueue job
-    await this.repositories.videoRepository.claimTranscode(id, duration, maxQuality);
-    const updated = await this.repositories.videoRepository.findOne({ id });
+      const queue = this.repositories.tools.bullmqRepository;
+      const jobId = `transcode-video-${id}`;
+      const job = await queue.getQueue('transcode.jobs').getJob(jobId);
+      if (job && await job.getState() === 'failed') await job.remove();
+      await queue.publishJob('transcode.jobs', { id }, 0, true, false, jobId);
+      return current;
+    });
     if (!updated) throw new ErrorNotFound('Video not found.');
-    if (updated.status !== VideoStatus.queued && updated.status !== VideoStatus.processing && updated.status !== VideoStatus.ready)
-      throw new ErrorBadRequest(`Video is ${updated.status}.`);
     return updated;
   }
 

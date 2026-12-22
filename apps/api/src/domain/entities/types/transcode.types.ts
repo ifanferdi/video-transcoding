@@ -21,7 +21,6 @@ export interface TranscodeOptions {
 
 export interface TranscodeJobPayload {
   id: number;
-  jobScope: string;
   sourceKey: string;
   outputPrefix: string;
   thumbnailTimestamp: number;
