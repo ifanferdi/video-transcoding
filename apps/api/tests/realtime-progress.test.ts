@@ -112,28 +112,22 @@ test('newer snapshot is not replaced by an older event buffered during snapshot'
   expect(sent.map((s) => JSON.parse(s.slice(6))).map((event) => event.status)).toEqual(['ready']);
 });
 
-test('orders same-timestamp snapshot and buffered progress by generation and sequence', async () => {
+test('prefers buffered progress when snapshot timestamps match', async () => {
   const sent: string[] = [];
   readSnapshot = async () => {
     listener({
       id: 1,
-      dispatchId: 3,
-      revision: 1,
-      sequence: 9,
       status: 'processing',
       updatedAt: '2026-01-01T00:00:00Z',
     });
     return {
       '1': JSON.stringify({
         id: 1,
-        dispatchId: 3,
-        revision: 2,
-        sequence: 10,
         status: 'ready',
         updatedAt: '2026-01-01T00:00:00Z',
       }),
     };
   };
   await new RealtimeProgressVideo(null as any).execute(stream(sent));
-  expect(sent.map((s) => JSON.parse(s.slice(6))).map((event) => event.status)).toEqual(['ready']);
+  expect(sent.map((s) => JSON.parse(s.slice(6))).map((event) => event.status)).toEqual(['processing']);
 });

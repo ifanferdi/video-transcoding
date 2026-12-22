@@ -30,7 +30,7 @@ test('multipart session binds parts to the video and permits completion retries'
   };
   const build = (type: any) => Object.assign(Object.create(type.prototype), { repositories });
   const controller = new VideoController({ videoUseCase: {
-    GenerateMultipartPresignUrl: build(Generate), presignPartUrl: build(Presign), completeMultipartUpload: build(Complete),
+    GenerateMultipartPresignUrl: build(Generate), presignPartUrl: build(Presign), completeMultipartUpload: Object.assign(build(Complete), { completeUpload: { execute: async () => video } }),
   }} as any);
   const app = express(); app.use(express.json());
   app.post('/multipart', controller.createMultipart);

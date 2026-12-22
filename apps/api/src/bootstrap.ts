@@ -9,15 +9,12 @@ import RedisConnection from '@/infrastructure/redis/redis-connection';
 import sseRegistry from '@/infrastructure/sse/sse-registry';
 import BullMqRepository from '@/repositories/bullmq/bullmq-repository';
 import DeferredCleanupRepository from '@/repositories/database/deferred-cleanup-repository';
-import PrismaTranscodeDispatchRepository from '@/repositories/database/transcode-dispatch-repository';
 import VideoRepository from '@/repositories/database/video-repository';
 import S3StorageRepository from '@/repositories/filesystem/s3-storage-repository';
 import RedisRepository from '@/repositories/redis/redis-repository';
 import { Express } from 'express';
-import { DeferredAttemptCleanup } from './use-cases/delete/deferred-attempt-cleanup';
 import { DeferredVideoCleanup } from './use-cases/delete/deferred-video-cleanup';
 import DeleteVideoJobListener from './use-cases/delete/delete-video-job-listener';
-import { TranscodeDispatcher } from './use-cases/transcode/transcode-dispatcher';
 import TranscodeJobListener from './use-cases/transcode/transcode-job-listener';
 import DeleteVideo from './use-cases/video/delete-video';
 import FindAllVideo from './use-cases/video/find-all-video';
@@ -47,14 +44,14 @@ export default async function bootstrap(app: Express) {
   const controllers = setupControllers(useCases);
 
   const worker = new QueueWorker(useCases);
-  bullMqRepository.subscribeJob('transcode.jobs', ({ data }) => worker.transcode(data));
+  const transcodeWorker = bullMqRepository.subscribeJob('transcode.jobs', ({ data }) => worker.transcode(data));
+  transcodeWorker.on('failed', (job, error) => {
+    void (async () => {
+      if (job && await job.getState() === 'failed')
+        await repositories.videoRepository.markProcessingFailed(job.data.id, job.failedReason || error.message);
+    })().catch(err => console.error('Failed to record terminal transcode failure', err));
+  });
   bullMqRepository.subscribeJob('delete.jobs', ({ data }) => worker.deleteVideo(data));
-
-  const dispatcher = new TranscodeDispatcher(
-    bullMqRepository,
-    new PrismaTranscodeDispatchRepository(),
-  );
-  dispatcher.start();
 
   const cleanupTimer = setInterval(
     () =>
@@ -62,22 +59,6 @@ export default async function bootstrap(app: Express) {
     60 * 60 * 1000,
   );
   const cleanupRepository = new DeferredCleanupRepository();
-  const attemptCleanup = new DeferredAttemptCleanup(
-    cleanupRepository,
-    repositories.tools.storageRepository,
-  );
-  let attemptCleanupPending: Promise<void> | undefined;
-  const runAttemptCleanup = () => {
-    if (!attemptCleanupPending)
-      attemptCleanupPending = attemptCleanup
-        .run()
-        .catch((error) => console.error('Attempt cleanup failed', error))
-        .finally(() => {
-          attemptCleanupPending = undefined;
-        });
-  };
-  const attemptTimer = setInterval(runAttemptCleanup, 60 * 60 * 1000);
-  runAttemptCleanup();
   const deferredCleanup = new DeferredVideoCleanup(
     cleanupRepository,
     repositories.tools.storageRepository,
@@ -96,11 +77,8 @@ export default async function bootstrap(app: Express) {
 
   // Graceful shutdown: tutup koneksi SSE, subscriber Redis, worker/queue
   return async () => {
-    await dispatcher.stop();
     clearInterval(cleanupTimer);
     clearInterval(deferredTimer);
-    clearInterval(attemptTimer);
-    await attemptCleanupPending;
     sseRegistry.closeAll();
     await progressHub.close();
     await bullMqRepository.close();
@@ -108,6 +86,7 @@ export default async function bootstrap(app: Express) {
 }
 
 function setupUseCases(repositories: Repositories): UseCases {
+  const completeUpload = new CompleteUpload(repositories);
   return {
     videoUseCase: {
       findAllVideo: new FindAllVideo(repositories),
@@ -115,8 +94,8 @@ function setupUseCases(repositories: Repositories): UseCases {
       generatePresignUrl: new GeneratePresignUrl(repositories),
       GenerateMultipartPresignUrl: new GenerateMultipartPresignUrl(repositories),
       presignPartUrl: new PresignPartUrl(repositories),
-      completeMultipartUpload: new CompleteMultipartUpload(repositories),
-      completeUpload: new CompleteUpload(repositories),
+      completeMultipartUpload: new CompleteMultipartUpload(repositories, completeUpload),
+      completeUpload,
       abortMultipartUpload: new AbortMultipartUpload(repositories),
       realtimeProgressVideo: new RealtimeProgressVideo(repositories),
       deleteVideo: new DeleteVideo(repositories),
