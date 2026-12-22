@@ -1,11 +1,12 @@
 import { isSessionUnlocked } from "@/features/videos/action";
 import { listVideos } from "@/features/videos/api";
+import { connection } from "next/server";
 import { Suspense } from "react";
 import { VideoLibrary } from "./_components/video-library";
 
 export default function Home() {
   return (
-    <div className="mx-auto w-full max-w-[1440px] px-4 py-6 sm:px-8 sm:py-8 lg:px-12">
+    <div className="mx-auto w-full max-w-360 px-4 py-6 sm:px-8 sm:py-8 lg:px-12">
       <Suspense fallback={<LibrarySkeleton />}>
         <LibraryData />
       </Suspense>
@@ -18,9 +19,11 @@ export default function Home() {
  * berisi. Setelah itu client yang urus refetch lewat TanStack Query.
  */
 async function LibraryData() {
+  await connection();
+
   const [initialData, initialUnlocked] = await Promise.all([
     // Backend mati → biar client yang tampilkan state error + retry.
-    listVideos({ limit: -1 }).catch(() => undefined),
+    listVideos({ page: 1, limit: 20 }).catch(() => undefined),
     isSessionUnlocked(),
   ]);
 

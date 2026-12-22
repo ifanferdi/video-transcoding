@@ -89,13 +89,17 @@ export interface UploadedPart {
 }
 
 export async function createMultipart(input: PresignInput): Promise<MultipartUpload> {
-  const { data } = await apiServer.post<MultipartUpload>("/api/v1/videos/multipart", { ...input, fileType: "video" });
+  const { data } = await apiServer.post<MultipartUpload>("/api/v1/videos/multipart", {
+    ...input,
+    fileType: "video",
+  });
   return data;
 }
 
 export async function presignParts(id: number, uploadId: string, partNumbers: number[]) {
   const { data } = await apiServer.post<{ parts: { partNumber: number; presignUrl: string }[] }>(
-    `/api/v1/videos/${id}/multipart/parts/presign`, { uploadId, partNumbers },
+    `/api/v1/videos/${id}/multipart/parts/presign`,
+    { uploadId, partNumbers },
   );
   return data;
 }

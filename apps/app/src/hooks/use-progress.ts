@@ -22,8 +22,6 @@ export function useProgress(videos: Tracked[]) {
     const source = new EventSource("/api/videos/progress");
     const refresh = () => { void queryClient.invalidateQueries({ queryKey: ["videos"] }); };
     source.onopen = refresh;
-    // A final event can be missed, or finishing may precede persistence of ready.
-    const timer = setInterval(refresh, 5000);
     source.onmessage = (event) => {
       let payload: ProgressEvent;
       try {
@@ -99,7 +97,7 @@ export function useProgress(videos: Tracked[]) {
       }
     };
 
-    return () => { clearInterval(timer); source.close(); };
+    return () => source.close();
   }, [hasActiveJob, queryClient]);
 
   return progress;

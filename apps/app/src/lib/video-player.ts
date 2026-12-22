@@ -42,5 +42,18 @@ export function createPlayer(container: HTMLElement, src: string): Player {
 
   player.qualityMenu({ useResolutionLabels: true });
 
+  // Autoplay hanya untuk load pertama. Ganti kualitas memicu VHS membuka ulang
+  // MediaSource, dan `handleSourceOpen_` memanggil `tech.play()` selama autoplay
+  // aktif — video yang dijeda/berakhir ikut diputar ulang dari awal pada
+  // rendition lama. Matikan setelah play pertama agar state pengguna bertahan.
+  player.one("play", () => player.autoplay(false));
+  player.on("play", () => {
+    const currentTime = player.currentTime();
+    const duration = player.duration();
+    if (currentTime !== undefined && duration !== undefined && currentTime >= duration) {
+      player.currentTime(0);
+    }
+  });
+
   return player;
 }
