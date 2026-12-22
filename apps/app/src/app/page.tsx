@@ -1,5 +1,6 @@
 import { isSessionUnlocked } from "@/features/videos/action";
 import { listVideos } from "@/features/videos/api";
+import { connection } from "next/server";
 import { Suspense } from "react";
 import { VideoLibrary } from "./_components/video-library";
 
@@ -18,6 +19,8 @@ export default function Home() {
  * berisi. Setelah itu client yang urus refetch lewat TanStack Query.
  */
 async function LibraryData() {
+  await connection();
+
   const [initialData, initialUnlocked] = await Promise.all([
     // Backend mati → biar client yang tampilkan state error + retry.
     listVideos({ limit: -1 }).catch(() => undefined),
