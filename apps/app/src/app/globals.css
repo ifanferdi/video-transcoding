@@ -38,7 +38,7 @@ select,
 [role="slider"] {
   -webkit-tap-highlight-color: transparent;
 }
-:focus-visible {
+:focus-visible:not(input):not(select):not(textarea) {
   outline: 2px solid var(--color-accent);
   outline-offset: 4px;
 }

@@ -23,7 +23,7 @@ async function LibraryData() {
 
   const [initialData, initialUnlocked] = await Promise.all([
     // Backend mati → biar client yang tampilkan state error + retry.
-    listVideos({ limit: -1 }).catch(() => undefined),
+    listVideos({ page: 1, limit: 20 }).catch(() => undefined),
     isSessionUnlocked(),
   ]);
 

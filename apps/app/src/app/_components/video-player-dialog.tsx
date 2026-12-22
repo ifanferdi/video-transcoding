@@ -26,18 +26,20 @@ export function VideoPlayerDialog({ video, onClose }: VideoPlayerDialogProps) {
   return (
     <Dialog open onClose={onClose} title={video.title} className="max-w-6xl [&_h2]:break-words">
       <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-muted">
-        <span>
-          {
+        {video.status !== "ready" && (
+          <span>
             {
-              uploading: "Sedang diunggah",
-              queued: "Dalam antrean",
-              processing: "Sedang diproses",
-              finishing: "Menyelesaikan",
-              ready: "Siap ditonton",
-              failed: "Gagal diproses",
-            }[video.status]
-          }
-        </span>
+              {
+                uploading: "Sedang diunggah",
+                queued: "Dalam antrean",
+                processing: "Sedang diproses",
+                finishing: "Menyelesaikan",
+                ready: "Siap ditonton",
+                failed: "Gagal diproses",
+              }[video.status]
+            }
+          </span>
+        )}
         {video.fileSize != null && <span>{formatBytes(video.fileSize)}</span>}
         {video.duration > 0 && <span>{formatDuration(video.duration)}</span>}
       </div>

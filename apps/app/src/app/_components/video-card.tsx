@@ -82,6 +82,7 @@ export function VideoCard({ video, progress, onPlay, onDelete }: VideoCardProps)
               event.currentTarget.style.opacity = "0";
             }}
             style={{ opacity: 0 }}
+            loading="lazy"
             width={640}
             height={360}
             className={`absolute inset-0 h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.02] ${(isFailed || isProcessing) && "opacity-30"}`}
@@ -117,7 +118,7 @@ export function VideoCard({ video, progress, onPlay, onDelete }: VideoCardProps)
         <h3 className="line-clamp-2 text-sm font-medium leading-snug text-foreground">
           {video.title}
         </h3>
-        <p className="mt-1 text-xs font-medium text-muted">{status.label}</p>
+        {!isReady && <p className="mt-1 text-xs font-medium text-muted">{status.label}</p>}
         {isProcessing && (
           <div
             className="mt-2"

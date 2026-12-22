@@ -33,6 +33,7 @@ export function Dialog({
   dismissible = true,
 }: DialogProps) {
   const ref = useRef<HTMLDialogElement>(null);
+  const suppressCloseEvent = useRef(false);
   const titleId = useId();
 
   useEffect(() => {
@@ -43,7 +44,10 @@ export function Dialog({
       // `showModal` memfokuskan elemen pertama (tombol close), bukan input.
       initialFocus?.current?.focus();
     }
-    if (!open && dialog.open) dialog.close();
+    if (!open && dialog.open) {
+      suppressCloseEvent.current = true;
+      dialog.close();
+    }
   }, [open, initialFocus]);
 
   return (
@@ -54,7 +58,13 @@ export function Dialog({
         event.preventDefault();
         if (dismissible) onClose();
       }}
-      onClose={onClose}
+      onClose={() => {
+        if (suppressCloseEvent.current) {
+          suppressCloseEvent.current = false;
+          return;
+        }
+        onClose();
+      }}
       onClick={(event) => {
         if (dismissible && event.target === ref.current) onClose();
       }}

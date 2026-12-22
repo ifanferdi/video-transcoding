@@ -29,13 +29,19 @@ export function VideoLibrary({ initialData, initialUnlocked }: VideoLibraryProps
   const queryClient = useQueryClient();
   const listQuery = useQuery({
     queryKey: ["videos"],
-    queryFn: () => listVideosAction({ limit: -1 }),
+    queryFn: () => listVideosAction({ page: 1, limit: 20 }),
     initialData,
   });
 
-  const videos = listQuery.data?.data ?? [];
+  const [additionalVideos, setAdditionalVideos] = useState<Video[]>([]);
+  const [loadedPage, setLoadedPage] = useState(1);
+  const [loadingMoreVideos, setLoadingMoreVideos] = useState(false);
+  const [loadMoreError, setLoadMoreError] = useState<string | null>(null);
 
-  const progress = useProgress(videos);
+  const videos = listQuery.data?.data ?? [];
+  const allVideos = additionalVideos.length ? [...videos, ...additionalVideos] : videos;
+
+  const progress = useProgress(allVideos);
 
   const [unlocked, setUnlocked] = useState(initialUnlocked);
   const [uploadOpen, setUploadOpen] = useState(false);
@@ -90,13 +96,35 @@ export function VideoLibrary({ initialData, initialUnlocked }: VideoLibraryProps
   }, [unlocked]);
 
   const normalizedSearch = search.trim().toLocaleLowerCase();
-  const filteredVideos = videos.filter(
+  const filteredVideos = allVideos.filter(
     (video) =>
       video.title.toLocaleLowerCase().includes(normalizedSearch) &&
       (statusFilter === "all" || video.status === statusFilter),
   );
 
-  const refetchList = () => queryClient.invalidateQueries({ queryKey: ["videos"] });
+  const refetchList = () => {
+    setAdditionalVideos([]);
+    setLoadedPage(1);
+    setLoadMoreError(null);
+    return queryClient.invalidateQueries({ queryKey: ["videos"] });
+  };
+
+  const loadMoreVideos = async () => {
+    const totalPages = listQuery.data?.meta.totalPages ?? 1;
+    if (loadingMoreVideos || loadedPage >= totalPages) return;
+
+    setLoadingMoreVideos(true);
+    setLoadMoreError(null);
+    try {
+      const nextPage = await listVideosAction({ page: loadedPage + 1, limit: 20 });
+      setAdditionalVideos((current) => [...current, ...nextPage.data]);
+      setLoadedPage(nextPage.meta.page);
+    } catch (error) {
+      setLoadMoreError(getApiErrorMessage(error));
+    } finally {
+      setLoadingMoreVideos(false);
+    }
+  };
 
   const lock = async () => {
     setLocking(true);
@@ -124,7 +152,7 @@ export function VideoLibrary({ initialData, initialUnlocked }: VideoLibraryProps
           <Button
             type="button"
             variant="ghost"
-            className="w-full whitespace-nowrap sm:w-auto"
+            className="w-full whitespace-nowrap sm:w-auto hover:translate-y-0 hover:shadow-sm"
             onClick={() => setAboutOpen(true)}
           >
             Tentang
@@ -132,7 +160,7 @@ export function VideoLibrary({ initialData, initialUnlocked }: VideoLibraryProps
           <Button
             type="button"
             onClick={() => (unlocked ? setUploadOpen(true) : setUnlockOpen(true))}
-            className="order-first col-span-2 w-full whitespace-nowrap font-semibold sm:order-none sm:w-auto"
+            className="order-first col-span-2 w-full whitespace-nowrap font-semibold sm:order-none sm:w-auto hover:translate-y-0 hover:shadow-sm"
           >
             <Upload size={18} strokeWidth={2.5} />
             Unggah video
@@ -141,7 +169,7 @@ export function VideoLibrary({ initialData, initialUnlocked }: VideoLibraryProps
             <Button
               type="button"
               variant="outline"
-              className="w-full whitespace-nowrap sm:w-auto"
+              className="w-full whitespace-nowrap sm:w-auto hover:translate-y-0 hover:shadow-sm"
               onClick={lock}
               disabled={locking}
               aria-label="Kunci akses unggah dan hapus"
@@ -153,7 +181,7 @@ export function VideoLibrary({ initialData, initialUnlocked }: VideoLibraryProps
             <Button
               type="button"
               variant="outline"
-              className="w-full whitespace-nowrap sm:w-auto"
+              className="w-full whitespace-nowrap sm:w-auto hover:translate-y-0 hover:shadow-sm"
               onClick={() => setUnlockOpen(true)}
             >
               <LockOpen size={18} />
@@ -194,7 +222,7 @@ export function VideoLibrary({ initialData, initialUnlocked }: VideoLibraryProps
                 value={search}
                 onChange={(event) => setSearch(event.target.value)}
                 placeholder="Cari video"
-                className="h-11 w-full rounded-lg border border-border bg-surface pl-9 pr-3 text-base text-foreground outline-none focus-visible:ring-2 focus-visible:ring-accent sm:text-sm"
+                className="h-11 w-full rounded-lg border border-border bg-surface pl-9 pr-3 text-base text-foreground outline-none placeholder:text-muted focus-visible:border-accent sm:text-sm"
               />
             </label>
             <label>
@@ -202,7 +230,7 @@ export function VideoLibrary({ initialData, initialUnlocked }: VideoLibraryProps
               <select
                 value={statusFilter}
                 onChange={(event) => setStatusFilter(event.target.value)}
-                className="h-11 w-full rounded-lg border border-border bg-surface px-3 text-base text-foreground outline-none focus-visible:ring-2 focus-visible:ring-accent sm:w-44 sm:text-sm"
+                className="h-11 w-full rounded-lg border border-border bg-surface px-3 text-base text-foreground outline-none focus-visible:border-accent sm:w-44 sm:text-sm"
               >
                 <option value="all">Semua status</option>
                 <option value="uploading">Mengunggah</option>
@@ -247,10 +275,10 @@ export function VideoLibrary({ initialData, initialUnlocked }: VideoLibraryProps
       {!listQuery.isLoading && !listQuery.isError && filteredVideos.length === 0 && (
         <div className="mt-16 rounded-xl border border-dashed border-border px-6 py-12 text-center">
           <p className="font-medium text-foreground">
-            {videos.length === 0 ? "Belum ada video" : "Video tidak ditemukan"}
+            {allVideos.length === 0 ? "Belum ada video" : "Video tidak ditemukan"}
           </p>
           <p className="mt-1 text-sm text-muted">
-            {videos.length === 0
+            {allVideos.length === 0
               ? "Unggah video pertama untuk memulai koleksi."
               : "Coba ubah kata kunci atau filter status."}
           </p>
@@ -269,6 +297,26 @@ export function VideoLibrary({ initialData, initialUnlocked }: VideoLibraryProps
           )}
         </div>
       )}
+
+      {!listQuery.isLoading &&
+        !listQuery.isError &&
+        loadedPage < (listQuery.data?.meta.totalPages ?? 1) && (
+          <div className="mt-6 flex flex-col items-center gap-2">
+            {loadMoreError && (
+              <p role="alert" className="text-sm text-status-failed-text">
+                Video berikutnya tidak dapat dimuat: {loadMoreError}
+              </p>
+            )}
+            <Button
+              type="button"
+              variant="outline"
+              onClick={loadMoreVideos}
+              disabled={loadingMoreVideos}
+            >
+              {loadingMoreVideos ? "Memuat video…" : "Muat video lainnya"}
+            </Button>
+          </div>
+        )}
 
       {unlockOpen && (
         <UnlockDialog onClose={() => setUnlockOpen(false)} onUnlocked={() => setUnlocked(true)} />
